@@ -41,7 +41,7 @@ Python 3.9 or newer.
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip      # the pip that ships with Python 3.9 cannot install this project
 .venv/bin/pip install -e ".[dev,demo]"
-.venv/bin/python -m pytest                          # 50 tests, no network, no model call
+.venv/bin/python -m pytest                          # 91 tests, no network, no model call
 cp .env.example .env                                # then put the OpenAI key in .env
 ```
 
@@ -102,10 +102,15 @@ A run writes to `data/runs/<run_id>/`:
 | `run_manifest.json` | config, prompt hashes, counts by kind × steps × status, cost per step |
 | `questions.jsonl` | always empty in direct mode |
 
-Two things to know about a run folder:
+Three things to know about a run folder:
 
-- An image whose call fails writes no rows and is listed under `failed` in the
-  manifest. Run the same config again: what was already answered comes from the cache.
+- An image whose call fails (network error, provider error) writes no rows and is listed under `failed` in the
+  manifest. Run the same config again: what was already answered comes from the cache, and only the failed image
+  is called.
+- An image whose response is not valid JSON, also after the one re-ask, keeps its trace (with the error and the raw
+  text) and is counted under `direct.images.failed`. Both answers are in the cache, so running the same config again
+  does not ask again. To ask again, run that image under a new `run_id` with `image_keys` and a different
+  `prompt_cache_key`.
 - `traces/` is not cleared between runs, and the demo script reads every trace in the folder. Use a new `run_id`
   whenever the set of images changes.
 
@@ -185,7 +190,7 @@ HfApi().upload_folder(folder_path="data/demo/capqa_direct_demo_v19", path_in_rep
 | `scripts/` | source download, image sampling, demo site |
 | `examples/` | output of the reference run |
 | `docs/` | design notes, the prompt in full, the text-span standard that the tags follow |
-| `tests/` | 50 tests; none needs the network or a key |
+| `tests/` | 91 tests; none needs the network or a key |
 
 ## Reproducibility
 

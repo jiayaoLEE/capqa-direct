@@ -104,3 +104,70 @@ def test_validate_scene_catches_errors():
          "fields_present": []}
     e = validate_scene(s)
     assert any("scene_id" in x for x in e) and any("bbox" in x for x in e) and any("label" in x for x in e)
+
+
+def _valid_scene():
+    s = {"scene_id": "d:c:s:1", "source": {"dataset": "d", "config": "c", "split": "s", "version": "v"},
+         "image": {"image_id": "1", "width": 4, "height": 4, "local_path": "a.jpg"},
+         "objects": [{"object_id": "o1", "label": "cup", "bbox_xywh": [0, 0, 1, 1], "mask": {"size": [4, 4], "counts": "x"}},
+                     {"object_id": "o2", "label": "table", "bbox_xywh": [0, 1, 4, 3], "mask": None}],
+         "relations": [{"subject_id": "o1", "predicate": "on", "object_id": "o2"}],
+         "texts": [{"kind": "caption", "text": "a cup", "spans": [{"char_span": [0, 5], "object_ids": ["o1"]}]}]}
+    from capqa.scenes import fields_present
+    s["fields_present"] = fields_present(s)
+    return s
+
+
+@pytest.mark.parametrize("change, error", [
+    (lambda s: s.pop("texts"), "missing texts"),
+    (lambda s: s["source"].update(version=""), "source.version empty"),
+    (lambda s: s["image"].update(width=None), "image.width empty"),
+    (lambda s: s["image"].update(image_id="2"), "scene_id does not match source + image_id"),
+    (lambda s: s["image"].update(extra=["x"]), "image.extra must be a mapping"),
+    (lambda s: s["objects"][1].update(object_id="o1"), "object_id missing or duplicate: 'o1'"),
+    (lambda s: s["objects"][0].update(object_id=""), "object_id missing or duplicate: ''"),
+    (lambda s: s["objects"][0].update(bbox_xywh=[0, 0, 1]), "o1: bad bbox_xywh [0, 0, 1]"),
+    (lambda s: s["objects"][0].update(mask={"counts": "x"}), "o1: mask must be COCO RLE {size, counts} or null"),
+    (lambda s: s["relations"][0].update(object_id="o9"), "relation refers to unknown object"),
+    (lambda s: s["texts"][0].update(kind="question"), "bad text kind 'question'"),
+    (lambda s: s["texts"][0]["spans"][0].update(object_ids=["o7"]), "text span refers to unknown object o7"),
+    (lambda s: s.update(fields_present=["objects"]), "fields_present does not match content"),
+])
+def test_validate_scene_each_error(change, error):
+    s = _valid_scene()
+    assert validate_scene(s) == []
+    change(s)
+    errs = validate_scene(s)
+    assert any(e.startswith(error) for e in errs), errs
+
+
+def test_build_refuses_missing_source(tmp_path):
+    root = _project(tmp_path)
+    (root / "data/raw/panoptic_train2017.json").unlink()
+    with pytest.raises(SystemExit, match="input coco_panoptic missing: .*panoptic_train2017.json"):
+        build(root, "b")
+    assert not (root / "data/scenes/b").exists()
+
+
+def test_build_refuses_changed_panoptic_categories(tmp_path):
+    root = _project(tmp_path)
+    (root / "data/raw/panoptic_train2017.json").write_text(json.dumps({"categories": [], "annotations": []}))
+    with pytest.raises(SystemExit, match="coco_panoptic checksum differs from the frozen bench set b"):
+        build(root, "b")
+
+
+def test_build_lists_invalid_and_missing_scenes(tmp_path):
+    """An image whose size differs from the annotation is listed as invalid and not written; an image id without a
+    parquet row is counted as missing; the other scenes are written."""
+    root = _project(tmp_path)
+    Image.new("RGB", (W + 1, H), (0, 0, 0)).save(root / "data/local_images/train2017/000000000001.jpg")
+    bench = yaml.safe_load((root / "configs/bench/b.yaml").read_text())
+    bench["dev_image_ids"] = ["000000000002", "000000000001", "000000000099"]
+    (root / "configs/bench/b.yaml").write_text(yaml.safe_dump(bench))
+    man = build(root, "b")
+    d = man["sets"]["dev"]
+    assert d["requested"] == 3 and d["scenes"] == 1 and d["builder_stats"]["rows_missing"] == ["000000000099"]
+    assert d["invalid"] == [{"scene_id": "concor_coconut_pancap:coconut_pancap:train:000000000001",
+                             "errors": [f"image size {(W + 1, H)} != annotation {(W, H)}"]}]
+    assert [s["image"]["image_id"] for s in load_scenes(root / "data/scenes/b/dev/scenes.jsonl")] == ["000000000002"]
+    assert list(d["image_sha256"]) == ["000000000002"]

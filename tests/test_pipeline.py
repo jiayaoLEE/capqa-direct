@@ -1,5 +1,6 @@
 """Direct mode, one image: the one call, the program checks of questions and data problems.
 A scripted provider stands in for the model; no network, no real data."""
+import json
 import re
 
 import pytest
@@ -24,8 +25,8 @@ D_YES = {"kind": "yes_no", "steps": [{"from": [1], "relation": "walking on", "to
          "question": "Is <the boy:1> walking on <the road:2>?", "answer": "Yes", "relation": ["spatial"], "confidence": "high"}
 
 
-def _direct_run(tmp_path, monkeypatch, scene, out, cache="d", **extra):
-    sc = Scripted(out)
+def _direct_run(tmp_path, monkeypatch, scene, out, cache="d", seq=None, **extra):
+    sc = Scripted(out, seq=seq)
     monkeypatch.setitem(PROVIDERS, "scripted", sc)
     ctx = RunContext(run_id="t", seed=1, params={}, models=ModelGateway(tmp_path / f"{cache}.sqlite", {}), root=tmp_path)
     role = {"provider": "scripted", "model": "m"}
@@ -337,3 +338,113 @@ def test_repair_tags():
                       ("What does <the man:24> hold?", [24]), ("Who is <the one:24, 25> right of <the one:23>?", [24]),
                       ("Who stands right of <the one:24>?", [24]), ("Who is near <the one left of <the cup:21>?", [3])]:
         assert repair_tags(text, ans) == text
+
+
+def test_direct_question_checks_more(scene):
+    """The reason codes and flags test_direct_question_checks does not reach."""
+    objs = _objects(scene)
+    chk = lambda e, reported=(), wa=False: direct_question(e, objs, CAPTION, set(reported), wa)
+    many = [{"id": i, "object_id": f"o{i}"} for i in range(1, 9)]          # a synthetic object list of 8
+    # steps: from / to that are not numbers
+    r = chk({**D_OBJ, "steps": [{"from": "boy", "relation": "on", "to": [2]}]})
+    assert r["reasons"] == ["STEPS_INVALID"] and r["steps_error"].startswith("step 1: from / to 'boy'")
+    assert chk({**D_OBJ, "steps": [{"from": [True], "relation": "on", "to": [2]}]})["reasons"] == ["STEPS_INVALID"]
+    # object: the answer or a tagged object reported -> dropped
+    assert chk(D_OBJ, reported=[2])["reasons"] == ["USES_REPORTED_OBJECT"]
+    assert chk(D_OBJ, reported=[1])["reasons"] == ["USES_REPORTED_OBJECT"]
+    # object: wrong options not a list / not text; more than MAX_SINGLE_WRONG valid ones
+    r = chk({**D_OBJ, "wrong_options": "<the tree:3>"})
+    assert r["status"] == "kept" and r["flags"] == ["WRONG_OPTIONS_NOT_A_LIST", "NO_SINGLE_FORM:0"] and r["forms"] == ["open"]
+    r = chk({**D_OBJ, "wrong_options": [3, "<the tree:3>", "<a dog:4>"]})
+    assert r["flags"] == ["WRONG_OPTION_NOT_TEXT"] and r["forms"] == ["open", "single"]
+    five = direct_question({**D_OBJ, "wrong_options": [f"<x:{i}>" for i in range(3, 8)]}, many, CAPTION, set())
+    assert five["status"] == "kept" and five["forms"] == ["open"] and five["flags"] == ["NO_SINGLE_FORM:5"]
+    # object: flags program_check passes through (the question is kept)
+    r = chk({**D_OBJ, "question": "Where is <the boy:1> walking?"})
+    assert r["status"] == "kept" and r["flags"] == ["NOT_WHAT_WHO_WHICH"]
+    r = chk({**D_OBJ, "question": "What is <the boy:1> walking on near object 4?"})
+    assert r["status"] == "kept" and r["flags"] == ["NUMBER_IN_QUESTION"]
+    r = chk({**D_OBJ, "question": "What are <two dogs:4, 5> following?", "answer": {"phrase": "the boy", "ids": [1]},
+             "wrong_options": ["<the tree:3>", "<the road:2>"], "steps": [{"from": [4, 5], "relation": "following", "to": [1]}]})
+    assert r["status"] == "kept" and r["flags"] == ["GROUP_IN_QUESTION"] and r["object_count"] == 2
+    r = chk({**D_OBJ, "question": "What follows <the boy:1>?", "answer": {"phrase": "two dogs", "ids": [4, 5]},
+             "wrong_options": ["<the tree:3>", "<the road:2>"], "steps": [{"from": [1], "relation": "followed by", "to": [5, 4]}]})
+    assert r["status"] == "kept" and r["flags"] == ["GROUP_ANSWER"] and r["answer"]["object_ids"] == ["dog1", "dog2"]
+    # steps against tags: the first step does not start from a tagged object; an intermediate object is not tagged
+    r = chk({**D_OBJ, "steps": [{"from": [2], "relation": "under", "to": [1]}, {"from": [1], "relation": "walking on", "to": [2]}]})
+    assert r["status"] == "kept" and r["flags"] == ["STEP_START_NOT_TAGGED"]
+    r = chk({**D_OBJ, "steps": [{"from": [1], "relation": "near", "to": [3]}, {"from": [3], "relation": "beside", "to": [2]}]})
+    assert r["status"] == "kept" and r["flags"] == ["STEP_OBJECT_NOT_TAGGED"] and r["n_steps"] == 2
+    # multi: options that are not text, not one tag, unknown; too many; the last step misses a correct option
+    assert chk({**D_MULTI, "wrong_options": [7]})["reasons"] == ["MULTI_OPTION_NOT_TEXT"]
+    assert chk({**D_MULTI, "wrong_options": ["<the tree:3> on the left"]})["reasons"] == ["MULTI_OPTION_NOT_ONE_TAG"]
+    assert chk({**D_MULTI, "wrong_options": ["<the cat:9>"]})["reasons"] == ["MULTI_OPTION_UNKNOWN_NUMBER"]
+    r = chk({**D_MULTI, "wrong_options": ["<the tree:3> on the left"]}, wa=True)          # words after the tag allowed
+    assert r["status"] == "kept" and r["wrong_options"][0]["ids"] == [3]
+    six = direct_question({**D_MULTI, "wrong_options": [f"<x:{i}>" for i in (2, 3, 6, 7)]}, many, CAPTION, set())
+    assert six["reasons"] == ["MULTI_OPTIONS_COUNT:6"]
+    r = chk({**D_MULTI, "steps": [{"from": [1], "relation": "followed by", "to": [4]}]})
+    assert r["status"] == "kept" and r["flags"] == ["STEPS_MISS_ANSWER"]
+    # yes / no: no final "?"; a number written in the text
+    r = chk({**D_YES, "question": "Is <the boy:1> walking on <the road:2>."})
+    assert r["status"] == "kept" and r["flags"] == ["NOT_A_YES_NO_QUESTION"]
+    r = chk({**D_YES, "question": "Is <the boy:1> walking on <the road:2> near #4?"})
+    assert r["status"] == "kept" and r["flags"] == ["NUMBER_IN_QUESTION"]
+    r = chk({**D_MULTI, "question": "Which of these follow <the boy:1> past mask 2?"})
+    assert r["status"] == "kept" and r["flags"] == ["NUMBER_IN_QUESTION"]
+
+
+def test_program_check_flags_the_direct_path_cannot_reach():
+    """program_check flags that direct_question never emits: it passes confidence 1.0 (no CONFIDENCE_RANGE), takes the
+    objects from the tags of the same text (no PHRASE_NOT_IN_QUESTION) and drops QUOTE_NOT_IN_CAPTION."""
+    from capqa.pipeline import program_check
+
+    q = {"direction": "forward", "question": "What is the boy walking on?", "confidence": 1.5,
+         "objects": [{"phrase": "a tall man", "ids": [1]}], "answer": {"phrase": "the road", "ids": [2]}}
+    codes = [f["code"] for f in program_check(q, "the boy walks", CAPTION, {1, 2})["flags"]]
+    assert codes == ["QUOTE_NOT_IN_CAPTION", "PHRASE_NOT_IN_QUESTION", "CONFIDENCE_RANGE"]
+    ok = {**q, "confidence": 0.5, "objects": [{"phrase": "A boy", "ids": [1]}]}
+    assert program_check(ok, "A boy is walking on the road", CAPTION, {1, 2})["flags"] == []
+
+
+def test_duplicate_rule(scene):
+    """Only kept questions count: a dropped one never makes a later one a duplicate, and a duplicate points at the
+    first kept one. The key is kind + clean text (spaces, case, final "?" ignored)."""
+    objs = _objects(scene)
+    bad = {**D_YES, "answer": "maybe"}
+    qs = direct_questions([bad, D_YES, {**D_YES, "question": "IS  <the boy:1>   walking on <the road:2> ?"},
+                           {**D_YES, "question": "is <the boy:1> walking on <the road:2>"}], objs, CAPTION, set())
+    assert [(q["status"], q["reasons"]) for q in qs] == [("dropped", ["ANSWER_INVALID"]), ("kept", []),
+                                                         ("duplicate", ["DUPLICATE_OF:d2"]), ("duplicate", ["DUPLICATE_OF:d2"])]
+    assert qs[2]["flags"] == [] and qs[2]["answer"] == "yes"                 # the record itself stays complete
+    # the clean text decides, not the numbers: two questions that read the same are duplicates even when their
+    # tags point at different objects (as documented in direct_questions)
+    a = {**D_YES, "question": "Is <the dog:4> behind <the boy:1>?", "steps": [{"from": [4], "relation": "behind", "to": [1]}]}
+    b = {**D_YES, "question": "Is <the dog:5> behind <the boy:1>?", "steps": [{"from": [5], "relation": "behind", "to": [1]}]}
+    assert [q["status"] for q in direct_questions([a, b], objs, CAPTION, set())] == ["kept", "duplicate"]
+
+
+def test_reask_after_invalid_json(scene, tmp_path, monkeypatch):
+    """Not JSON, then valid JSON: the second answer is used and both calls are in the trace; a rerun answers both
+    from the cache. Both invalid: the trace keeps the error (the last reason and the start of the last output), the
+    raw second answer and both calls; no question, and the image counts as failed in the summary."""
+    sc, t = _direct_run(tmp_path, monkeypatch, scene, None, cache="r1", seq=["Sorry, here it is: {oops", {"questions": [D_YES]}])
+    dc = t["direct_call"]
+    assert len(sc.requests) == 2 and "Your previous output was invalid (not JSON:" in sc.requests[1]["prompt"]
+    assert sc.requests[1]["prompt"].startswith(sc.requests[0]["prompt"])
+    assert dc["error"] is None and dc["parsed"] == {"questions": [D_YES]} and dc["raw"] == json.dumps({"questions": [D_YES]})
+    assert [(c["attempt"], c["cached"], c["step"], c["role"]) for c in dc["calls"]] == [(1, False, "direct", "reviewer"),
+                                                                                       (2, False, "direct", "reviewer")]
+    assert [q["status"] for q in t["direct_questions"]] == ["kept"]
+    assert [r["attempt"] for r in t["call_log"]] == [1, 2] and t["call_log"][0]["raw_response"] == "Sorry, here it is: {oops"
+    sc2, again = _direct_run(tmp_path, monkeypatch, scene, "never sent", cache="r1")      # same cache: no new call
+    assert sc2.requests == [] and [c["cached"] for c in again["direct_call"]["calls"]] == [True, True]
+    assert again["direct_questions"] == t["direct_questions"]
+
+    sc, t = _direct_run(tmp_path, monkeypatch, scene, None, cache="r2", seq=["not json", {"data_problems": []}])
+    dc = t["direct_call"]
+    assert len(sc.requests) == 2 and dc["parsed"] is None
+    assert dc["error"] == "$.questions: missing; last output: {\"data_problems\": []}"
+    assert dc["raw"] == "{\"data_problems\": []}" and [c["attempt"] for c in dc["calls"]] == [1, 2]
+    assert t["direct_questions"] == [] and t["data_problems"] == []
+    assert direct_summary([t], [], [])["images"] == {"called": 1, "failed": 1, "skipped": 0}

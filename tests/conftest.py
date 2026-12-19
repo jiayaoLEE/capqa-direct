@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 from pycocotools import mask as mu
 
+from capqa.gateway import ProviderError
+
 CAPTION = "A boy is walking on the road. There is a big green tree besides him. He is very happy. Two dogs follow."
 
 
@@ -42,12 +44,15 @@ def scene(tmp_path):
 
 
 class Scripted:
-    """Stands in for a provider: the image call returns ``out``."""
+    """Stands in for a provider: the image call returns ``out``. ``seq``: the calls return these answers in order (the
+    last one repeats). ``fail_if``: a call whose user prompt contains this text raises ProviderError."""
     name = "scripted"
 
-    def __init__(self, out=None):
+    def __init__(self, out=None, seq=None, fail_if=None):
         self.requests = []
         self.out = out if out is not None else {"questions": []}
+        self.seq = list(seq or [])
+        self.fail_if = fail_if
 
     def available(self, cfg):
         return True, ""
@@ -56,4 +61,7 @@ class Scripted:
         images = [b for b in inputs["content"] if b["type"] == "image"]
         self.requests.append({"prompt": prompt, "n_images": len(images), "system": inputs["content"][0]["text"],
                               "content": inputs["content"]})
-        return {"text": self.out if isinstance(self.out, str) else json.dumps(self.out), "usage": {}}
+        if self.fail_if and self.fail_if in prompt:
+            raise ProviderError(f"scripted: HTTP 500 for {self.fail_if!r}")
+        out = (self.seq.pop(0) if len(self.seq) > 1 else self.seq[0]) if self.seq else self.out
+        return {"text": out if isinstance(out, str) else json.dumps(out), "usage": {}}

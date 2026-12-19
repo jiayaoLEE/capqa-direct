@@ -252,3 +252,155 @@ def test_responses_request_goes_to_the_responses_url(tmp_path, openai_on, monkey
     PROVIDERS["openai"].complete("gpt", "q", {"content": [], "params": {"api": "responses"}})
     PROVIDERS["openai"].complete("gpt", "q", {"content": [], "params": {}})
     assert [u for u, _ in openai_on] == ["https://api.openai.com/v1/responses", "https://api.openai.com/v1/chat/completions"]
+
+
+# ---- the OpenAI provider's live path, httpx.post faked: no network, no real sleep
+
+@pytest.fixture
+def live(monkeypatch):
+    """OpenAI provider with a key, httpx.post answering from a script of responses (or exceptions), sleeps recorded."""
+    import httpx
+
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    p = PROVIDERS["openai"]
+    st = {"script": [], "posts": [], "sleeps": []}
+
+    def post(url, json=None, headers=None, timeout=None, **k):
+        st["posts"].append({"url": url, "json": json, "headers": headers, "timeout": timeout})
+        nxt = st["script"].pop(0) if len(st["script"]) > 1 else st["script"][0]
+        if isinstance(nxt, BaseException):
+            raise nxt
+        return nxt
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(p, "sleep", st["sleeps"].append)
+    return p, st
+
+
+def _chat_ok():
+    return {"id": "chatcmpl-1", "model": "gpt", "choices": [{"message": {"content": "{\"questions\": []}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 3000, "completion_tokens": 400, "total_tokens": 3400,
+                      "prompt_tokens_details": {"cached_tokens": 2048, "image_tokens": 900, "text_tokens": 2100},
+                      "completion_tokens_details": {"reasoning_tokens": 320}}}
+
+
+def _responses_ok(status="completed"):
+    return {"id": "resp-1", "model": "gpt", "status": status, "created_at": 1,
+            "output": [{"type": "reasoning", "summary": []},
+                       {"type": "message", "content": [{"type": "output_text", "text": "{\"questions\""},
+                                                       {"type": "refusal", "refusal": "no"},
+                                                       {"type": "output_text", "text": ": []}"}]}],
+            "usage": {"input_tokens": 5000, "output_tokens": 700, "total_tokens": 5700,
+                      "input_tokens_details": {"cached_tokens": 4096},
+                      "output_tokens_details": {"reasoning_tokens": 600}}}
+
+
+def test_openai_live_chat_call_parses_text_and_usage(live):
+    p, st = live
+    st["script"] = [_Resp(200, _chat_ok())]
+    out = p.complete("gpt", "q", {"content": [{"type": "text", "text": "rules"}], "params": {"max_tokens": 900}})
+    assert out["text"] == "{\"questions\": []}" and out["attempts"] == 1 and out["finish_reason"] == "stop"
+    assert out["request_id"] == "chatcmpl-1" and out["raw"]["model"] == "gpt" and out["timing"]["transport"] == "inline"
+    assert out["usage"] == {"prompt_tokens": 3000, "completion_tokens": 400, "total_tokens": 3400, "image_tokens": 900,
+                            "text_tokens": 2100, "reasoning_tokens": 320, "cached_tokens": 2048, "cache_write_tokens": None}
+    (sent,) = st["posts"]
+    assert sent["url"] == "https://api.openai.com/v1/chat/completions"
+    assert sent["headers"]["Authorization"] == "Bearer x" and sent["json"]["max_completion_tokens"] == 900
+    assert [b["text"] for b in sent["json"]["messages"][0]["content"]] == ["rules", "q"]
+    assert sent["timeout"].read == p.TIMEOUT and sent["timeout"].connect == 20.0 and st["sleeps"] == []
+
+
+def test_openai_live_responses_call_parses_text_and_usage(live, monkeypatch):
+    p, st = live
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example/v1/")         # a relay; the trailing slash is dropped
+    st["script"] = [_Resp(200, _responses_ok())]
+    out = p.complete("gpt", "q", {"content": [], "params": {"api": "responses", "max_tokens": 900}})
+    assert out["text"] == "{\"questions\": []}"                                 # output_text parts joined, refusal skipped
+    assert out["usage"] == {"prompt_tokens": 5000, "completion_tokens": 700, "total_tokens": 5700, "reasoning_tokens": 600,
+                            "cached_tokens": 4096, "cache_write_tokens": None}
+    assert out["finish_reason"] == "stop" and out["request_id"] == "resp-1" and out["attempts"] == 1
+    assert st["posts"][0]["url"] == "https://relay.example/v1/responses" and st["posts"][0]["json"]["max_output_tokens"] == 900
+    st["script"] = [_Resp(200, _responses_ok("incomplete"))]
+    assert p.complete("gpt", "q", {"content": [], "params": {"api": "responses"}})["finish_reason"] == "incomplete"
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_openai_live_retries_then_succeeds(live, status):
+    p, st = live
+    st["script"] = [_Resp(status, {"error": "busy"}), _Resp(status, {"error": "busy"}), _Resp(200, _chat_ok())]
+    out = p.complete("gpt", "q", {"content": [], "params": {}})
+    assert out["attempts"] == 3 and len(st["posts"]) == 3 and out["usage"]["cached_tokens"] == 2048
+    assert len(st["sleeps"]) == 2 and 2 <= st["sleeps"][0] < 3 and 4 <= st["sleeps"][1] < 5     # 2**attempt + jitter
+
+
+def test_openai_live_gives_up_after_max_attempts(live):
+    p, st = live
+    st["script"] = [_Resp(503, {"error": "overloaded"})]
+    with pytest.raises(ProviderError, match=r"gave up after 5 attempts; last error HTTP 503: .*overloaded"):
+        p.complete("gpt", "q", {"content": [], "params": {}})
+    assert len(st["posts"]) == p.MAX_ATTEMPTS == 5 and len(st["sleeps"]) == 4      # no sleep after the last attempt
+    assert [int(s) for s in st["sleeps"]] == [2, 4, 8, 16]
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_openai_live_client_error_is_not_retried(live, status):
+    p, st = live
+    st["script"] = [_Resp(status, {"error": {"message": "bad request body"}}), _Resp(200, _chat_ok())]
+    with pytest.raises(ProviderError, match=f"openai gpt: HTTP {status}: .*bad request body"):
+        p.complete("gpt", "q", {"content": [], "params": {}})
+    assert len(st["posts"]) == 1 and st["sleeps"] == []
+
+
+def test_openai_live_timeout_and_transport_error(live):
+    import httpx
+
+    p, st = live
+    st["script"] = [httpx.ReadTimeout("read timed out"), httpx.ConnectError("refused"), _Resp(200, _chat_ok())]
+    out = p.complete("gpt", "q", {"content": [], "params": {"api": None}})
+    assert out["attempts"] == 3 and len(st["sleeps"]) == 2
+    st["posts"].clear()
+    st["sleeps"].clear()
+    st["script"] = [httpx.ReadTimeout("read timed out")]
+    with pytest.raises(ProviderError, match="openai gpt \\(responses\\): gave up after 5 attempts; last error ReadTimeout: read timed out"):
+        p.complete("gpt", "q", {"content": [], "params": {"api": "responses"}})
+    assert len(st["posts"]) == 5 and len(st["sleeps"]) == 4
+
+
+def test_live_call_ledger_row_and_cost(tmp_path, live):
+    """A live call through the gateway: the ledger row (usage incl. cached and reasoning tokens, cost at the pricing
+    with its cached-input price, attempts, finish reason, timing, key fingerprint, never a key), the gateway's totals,
+    the cache; a cached replay costs the same and writes no row."""
+    p, st = live
+    st["script"] = [_Resp(429, {}), _Resp(200, _chat_ok())]
+    pr = {"gpt": {"input_per_mtok": 2.0, "cached_input_per_mtok": 0.5, "output_per_mtok": 10.0, "currency": "USD"}}
+    ledger = tmp_path / "ledger.jsonl"
+    g = ModelGateway(tmp_path / "c.sqlite", {"allow_paid_api": True, "pricing": pr}, ledger, "run:x")
+    inputs = {"content": [{"type": "text", "text": "rules"}], "params": {"max_tokens": 900}}
+    r = g.call("openai", "gpt", "v1", "q", inputs)
+    want = round((3000 - 2048) / 1e6 * 2.0 + 2048 / 1e6 * 0.5 + 400 / 1e6 * 10.0, 6)          # 0.006928
+    assert want == 0.006928 and r["call"]["cost"] == want and r["call"]["cached"] is False
+    (row,) = [json.loads(x) for x in ledger.read_text().splitlines()]
+    assert row["tag"] == "run:x" and row["provider"] == "openai" and row["model"] == "gpt" and row["prompt_version"] == "v1"
+    assert row["cache_key"] == cache_key("openai", "gpt", "v1", "q", inputs) == r["call"]["cache_key"]
+    assert row["usage"]["cached_tokens"] == 2048 and row["usage"]["reasoning_tokens"] == 320 and row["usage"]["prompt_tokens"] == 3000
+    assert row["cost"] == want and row["currency"] == "USD" and row["attempts"] == 2 and row["finish_reason"] == "stop"
+    assert row["timing"]["transport"] == "inline" and row["call_cap_key"] is None
+    assert row["api_key_id"] == hashlib.sha256(b"x").hexdigest()[:8] and "Bearer" not in ledger.read_text()
+    assert g.spent == want and g.usage_total == {"prompt_tokens": 3000, "completion_tokens": 400}
+    again = g.call("openai", "gpt", "v1", "q", inputs)
+    assert again["call"]["cached"] is True and again["call"]["cost"] == want and again["text"] == r["text"]
+    assert len(st["posts"]) == 2 and len(ledger.read_text().splitlines()) == 1 and g.spent == want
+
+
+def test_failed_live_call_writes_no_ledger_row_and_is_not_cached(tmp_path, live):
+    p, st = live
+    st["script"] = [_Resp(401, {"error": "no"})]
+    ledger = tmp_path / "ledger.jsonl"
+    g = ModelGateway(tmp_path / "c.sqlite", {"allow_paid_api": True}, ledger)
+    with pytest.raises(ProviderError, match="HTTP 401"):
+        g.call("openai", "gpt", "v1", "q", {"content": [], "params": {}})
+    assert not ledger.exists() and g.spent == 0.0 and g.cached_calls == 0
+    st["script"] = [_Resp(200, _chat_ok())]
+    assert g.call("openai", "gpt", "v1", "q", {"content": [], "params": {}})["call"]["cached"] is False   # not cached
+    assert len(ledger.read_text().splitlines()) == 1
