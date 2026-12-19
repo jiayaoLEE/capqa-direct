@@ -42,12 +42,12 @@ def scene(tmp_path):
 
 
 class Scripted:
-    """Stands in for a provider: the image call returns ``out``; a text-only call (the guesser) returns ``guess``."""
+    """Stands in for a provider: the image call returns ``out``."""
     name = "scripted"
 
-    def __init__(self, out=None, guess=None):
+    def __init__(self, out=None):
         self.requests = []
-        self.out, self.guess = out if out is not None else {"questions": []}, guess or {"guess": "no", "sure": False}
+        self.out = out if out is not None else {"questions": []}
 
     def available(self, cfg):
         return True, ""
@@ -56,6 +56,4 @@ class Scripted:
         images = [b for b in inputs["content"] if b["type"] == "image"]
         self.requests.append({"prompt": prompt, "n_images": len(images), "system": inputs["content"][0]["text"],
                               "content": inputs["content"]})
-        if not images:
-            return {"text": json.dumps(self.guess), "usage": {}}
         return {"text": self.out if isinstance(self.out, str) else json.dumps(self.out), "usage": {}}

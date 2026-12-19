@@ -1,4 +1,4 @@
-"""One image through capqa direct mode: tags -> marked images -> ONE image call -> program checks -> yes / no guess.
+"""One image through capqa direct mode: tags -> marked images -> ONE image call -> program checks.
 
 Per image:
 
@@ -10,21 +10,19 @@ Per image:
    (``data_problems`` may be absent; it is then read as []). An image with fewer than ``direct_min_things`` listed
    objects (default 2) gets no call (``direct_skipped: "few_objects"``).
 4. The program checks everything and drops nothing silently (``direct_problems``, ``direct_question``): every
-   question gets ``status`` kept / dropped / duplicate / guessable with ``reasons`` (why it is not kept) and ``flags``
+   question gets ``status`` kept / dropped / duplicate with ``reasons`` (why it is not kept) and ``flags``
    (recorded only). Questions are of three kinds (object, multi, yes_no), each with its ``steps``. An object question
    has ``forms`` ["open"] or, with 2 to 4 valid wrong options, ["open", "single"]. A question that uses an object the
    same response reported as a mask problem (area) or an unclear object is dropped (USES_REPORTED_OBJECT). A later
    kept question with the same kind and text is a duplicate.
-5. ``yes_no_guess``: a text-only model (``guesser`` role, no image) guesses each kept yes / no question from its
-   words; guessed rightly and surely -> ``guessable``.
 
 Trace (one JSON per image): ``scene_id``, ``image_key``, ``image_path``, ``inputs`` (tagged caption, objects, phrases,
 stats, marks), ``direct_call`` (prompts, system, user, images, raw, parsed, error, calls), ``direct_questions``,
-``data_problems``, ``direct_guess_calls``; ``questions`` is always empty and ``write`` is ``{"skipped": "direct"}``.
+``data_problems``; ``questions`` is always empty and ``write`` is ``{"skipped": "direct"}``.
 
 Config keys read here: ``direct_system_prompt``, ``direct_user_prompt``, ``direct_min_things``,
 ``direct_option_words_after_tag``, ``question_tags`` (must be true), ``review_all_masks``, ``marks_layout``,
-``review_marks`` (false: the original image only), ``yes_no_guess`` (needs a ``guesser`` role).
+``review_marks`` (false: the original image only).
 """
 from __future__ import annotations
 
@@ -37,9 +35,6 @@ from .calls import CallLog, Role, call_json, fill, load_prompt
 from .util import validate_schema
 
 TRACE_SCHEMA = "capqa_trace.v1"
-GUESS_PROMPT = "capqa_yes_no_guess_system.v1"          # yes_no_guess: text only, no image
-GUESS_OUTPUT = {"type": "object", "required": ["guess", "sure"],
-                "properties": {"guess": {"enum": ["yes", "no"]}, "sure": {"type": "boolean"}}}
 TAG = re.compile(r"<([^<>]+?):\s*(\d+(?:\s*,\s*\d+)*)\s*>")
 STR, NUM = {"type": "string"}, {"type": "number"}
 QUESTION = {"type": "object", "required": ["direction", "question", "objects", "answer", "confidence"], "properties": {
@@ -406,7 +401,7 @@ def direct_steps(steps, known: set) -> tuple:
 
 def direct_question(e, objects: list, caption: str, reported: set, words_after: bool = False) -> dict:
     """One entry of ``questions`` checked by the program (no model) -> a record with ``status`` kept or dropped and
-    ``reasons`` (why it is dropped) / ``flags`` (recorded only). Duplicates and the yes / no guess come later.
+    ``reasons`` (why it is dropped) / ``flags`` (recorded only). Duplicates come later.
 
     Every kind: kind from DIRECT_KINDS; the question's tags parse (parse_tagged; nested tags are flattened first,
     repair_tags, flag TAG_REPAIRED) and every number is listed; steps are valid and connect (direct_steps); a
@@ -606,10 +601,9 @@ class ScenePipeline:
         self.marks_layout = cfg.get("marks_layout") or "reference"
         if self.marks_layout not in marks.LAYOUTS:
             raise ValueError(f"marks_layout must be one of {marks.LAYOUTS}; got {self.marks_layout!r}")
-        self.yes_no_guess = bool(cfg.get("yes_no_guess", False))     # drop what is guessed, surely and rightly, from the words alone
-        if self.yes_no_guess and not cfg.get("guesser"):
-            raise ValueError("yes_no_guess needs a guesser role")
-        self.guesser = Role("guesser", cfg["guesser"]) if self.yes_no_guess else None
+        removed = [k for k in ("yes_no_guess", "guesser") if k in cfg]
+        if removed:
+            raise ValueError(f"removed settings (the yes / no guess step no longer exists): {', '.join(removed)}")
         self.direct_prompts = (cfg.get("direct_system_prompt"), cfg.get("direct_user_prompt"))
         self.direct_option_words_after = bool(cfg.get("direct_option_words_after_tag", False))
         mt = cfg.get("direct_min_things")
@@ -656,26 +650,6 @@ class ScenePipeline:
         self.direct_call(ctx, inp, log, trace)
         return trace
 
-    def guess_rows(self, ctx, rows: list, idkey: str, log: CallLog) -> list:
-        """yes_no_guess: a text-only model guesses each kept yes / no row from its clean words (``question``), one call
-        per question, no image. Guessed rightly (``answer``) and surely -> status ``guessable`` (kept in the file with
-        its guess). A call without a valid answer drops nothing: flag GUESS_FAILED. -> the gateway call records."""
-        system = [{"type": "text", "text": load_prompt(GUESS_PROMPT).strip()}]
-        out = []
-        for r in rows:
-            if r["status"] != "kept":
-                continue
-            got, err, calls = call_json(ctx, self.guesser, GUESS_PROMPT, "Question: " + r["question"], system, GUESS_OUTPUT,
-                                        log, f"guess:{r[idkey]}")
-            out += calls
-            if err or not isinstance(got, dict) or got.get("guess") not in ("yes", "no") or not isinstance(got.get("sure"), bool):
-                r["flags"].append("GUESS_FAILED")
-                continue
-            r["guess"] = {"guess": got["guess"], "sure": got["sure"]}
-            if got["sure"] and got["guess"] == r["answer"]:
-                r["status"] = "guessable"
-        return out
-
     def direct_request(self, inp: dict) -> tuple:
         """(system text, user text, request blocks) of an image's one call: the system prompt, the original image, the
         marked images (review_marks: false leaves the original only); the system prompt and the last image are cache
@@ -691,7 +665,7 @@ class ScenePipeline:
 
     def direct_call(self, ctx, inp: dict, log: CallLog, trace: dict) -> None:
         """The image's one reviewer-role call, then the program checks of its data problems and questions
-        (direct_problems, direct_questions), then (yes_no_guess) the text-only guess of each kept yes / no question.
+        (direct_problems, direct_questions).
         A response that is not valid JSON after the one re-ask is the image's error (``direct_call.error``)."""
         system, user, blocks = self.direct_request(inp)
         parsed, err, calls = call_json(ctx, self.reviewer_for(inp["image_key"]), self.direct_prompts[0], user, blocks,
@@ -705,9 +679,6 @@ class ScenePipeline:
         trace["direct_questions"] = direct_questions(parsed.get("questions"), inp["objects"], inp["caption"],
                                                      reported_objects(trace["data_problems"]),
                                                      self.direct_option_words_after)
-        if self.yes_no_guess:
-            trace["direct_guess_calls"] = self.guess_rows(
-                ctx, [q for q in trace["direct_questions"] if q["kind"] == "yes_no"], "id", log)
 
     def reviewer_for(self, image_key: str) -> Role:
         """The reviewer role for one image: ``{image_key}`` in the reviewer's ``prompt_cache_key`` (e.g.

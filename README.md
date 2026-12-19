@@ -5,7 +5,7 @@ the image, its segmentation masks and its tagged caption, and writes questions a
 object named in a question, an answer or an option is linked to a mask of the image by its number. A program then
 checks every question and keeps, flags or drops it.
 
-- Live demo (54 images, 912 kept questions, prompt v19): <https://jyl7777-capqa-demo.static.hf.space/direct/>
+- Live demo (54 images, prompt v19): <https://jyl7777-capqa-demo.static.hf.space/direct/>
 - Design notes (why the prompt and the checks look the way they do, known limitations): [docs/DESIGN.md](docs/DESIGN.md).
 - The prompt, in full: [docs/PROMPT.md](docs/PROMPT.md).
 
@@ -17,8 +17,6 @@ scene (image, masks, tagged caption)
    ▼
 one call to gpt-6.2-sol  ──►  JSON: questions (kind, steps, tags, answer, options, confidence, kept / corrected)
    │  program: check tags, steps and options; keep, flag or drop each question
-   ▼
-one text-only call to gpt-6-luna per kept yes/no question: can it be answered without the image?
    ▼
 direct_questions.jsonl  ──►  scripts/build_demo_site.py  ──►  static demo site
 ```
@@ -97,7 +95,7 @@ A run writes to `data/runs/<run_id>/`:
 
 | File | Content |
 |---|---|
-| `direct_questions.jsonl` | one row per question the model wrote, kept or not: kind, steps, question with and without tags, answer, options, confidence, `description` (kept / corrected) with its `correction`, `status` (kept / dropped / duplicate / guessable), `reasons`, `flags` |
+| `direct_questions.jsonl` | one row per question the model wrote, kept or not: kind, steps, question with and without tags, answer, options, confidence, `description` (kept / corrected) with its `correction`, `status` (kept / dropped / duplicate), `reasons`, `flags` |
 | `data_problems.jsonl` | one row per data problem, when the prompt asks the model to report problems of the source data (mask, caption, unclear object); empty with the prompt in this repository |
 | `traces/<image>.json` | everything about one image: the request, the parsed response and the first 6,000 characters of the raw one (the whole response is in the model cache), every program check |
 | `calls.jsonl` | one row per model call with tokens and cost |
@@ -106,7 +104,7 @@ A run writes to `data/runs/<run_id>/`:
 
 Two things to know about a run folder:
 
-- An image whose call fails, or whose yes/no guess call fails, writes no rows and is listed under `failed` in the
+- An image whose call fails writes no rows and is listed under `failed` in the
   manifest. Run the same config again: what was already answered comes from the cache.
 - `traces/` is not cleared between runs, and the demo script reads every trace in the folder. Use a new `run_id`
   whenever the set of images changes.
@@ -126,7 +124,6 @@ images. The settings are commented in the file. The ones you are likely to touch
 | `direct_system_prompt` | prompt file, written `name.vN` for `prompts/name_vN.md` |
 | `direct_option_words_after_tag` | keep it `true` with this prompt: an option may be one tag followed by words (`<the jug:7> on the left`). The default is off, and then such options are dropped |
 | `reviewer` | the vision model of the one call (model, effort, `max_tokens`) |
-| `guesser` | the text model that tries each yes/no question without the image |
 | `workers` | images in parallel |
 | `models.max_cost` | limit of live spending for this run, in USD: no new call starts once the recorded spending reaches it |
 
@@ -136,8 +133,8 @@ reproducible from its config.
 
 ### Cost and the spending cap
 
-The reference run (54 images, 966 questions written, 912 kept) cost 2.76 USD at list prices: 2.74 for the 54 image
-calls and 0.02 for the 427 yes/no guesses. That is about 0.05 USD per image.
+The reference run (54 images, 966 questions written, 923 kept) cost 2.74 USD at list prices, about 0.05 USD per
+image.
 
 Two limits protect against a runaway run:
 
@@ -151,8 +148,7 @@ Two limits protect against a runaway run:
 
 ```json
 {"key": "my-project-cap", "max_cost": 20,
- "pricing": {"gpt-6.2-sol": {"input_per_mtok": 2.0, "output_per_mtok": 10.0, "currency": "USD"},
-             "gpt-6-luna":  {"input_per_mtok": 0.1, "output_per_mtok": 0.5,  "currency": "USD"}}}
+ "pricing": {"gpt-6.2-sol": {"input_per_mtok": 2.0, "output_per_mtok": 10.0, "currency": "USD"}}}
 ```
 
 ## Demo site
@@ -178,13 +174,13 @@ HfApi().upload_folder(folder_path="data/demo/capqa_direct_demo_v19", path_in_rep
 
 | Path | Content |
 |---|---|
-| `src/capqa/pipeline.py` | the one call per image, the program checks of every question, the yes/no guess |
+| `src/capqa/pipeline.py` | the one call per image and the program checks of every question |
 | `src/capqa/run.py` | command line, parallel run, output files, manifest |
 | `src/capqa/tags.py`, `marks.py` | tagged caption and object list; marked images |
 | `src/capqa/calls.py` | prompt loading, model roles, JSON calls with one re-ask |
 | `src/capqa/gateway/` | model cache, ledger, spending limits, OpenAI provider, fake provider for tests |
 | `src/capqa/scenes/` | scene format, `coconut_pancap` scene builder, bench sets |
-| `prompts/` | the system prompt, the user message template, the yes/no guess prompt |
+| `prompts/` | the system prompt and the user message template |
 | `configs/` | the run config and the bench sets |
 | `scripts/` | source download, image sampling, demo site |
 | `examples/` | output of the reference run |

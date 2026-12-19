@@ -17,7 +17,6 @@
     "question_tags": true,
     "review_all_masks": true,
     "marks_layout": "spread",
-    "yes_no_guess": true,
     "reviewer": {
       "provider": "openai",
       "model": "gpt-6.2-sol",
@@ -28,24 +27,10 @@
       "prompt_cache": "split_explicit",
       "prompt_cache_key": "capqa-v103-sol"
     },
-    "guesser": {
-      "provider": "openai",
-      "model": "gpt-6-luna",
-      "effort": "low",
-      "max_tokens": 2000,
-      "response_format": "json_object"
-    },
     "models": {
       "allow_paid_api": true,
       "max_cost": 4.0,
       "pricing": {
-        "gpt-6-luna": {
-          "input_per_mtok": 0.1,
-          "cached_input_per_mtok": 0.01,
-          "cache_write_per_mtok": 0.125,
-          "output_per_mtok": 0.5,
-          "currency": "USD"
-        },
         "gpt-6.1-terra": {
           "input_per_mtok": 1.0,
           "cached_input_per_mtok": 0.05,
@@ -80,7 +65,6 @@
   "marks_layout": "spread",
   "review_marks": true,
   "question_tags": true,
-  "yes_no_guess": true,
   "review_all_masks": true,
   "n_images_multi_call": 0,
   "images_multi_call": {},
@@ -96,9 +80,8 @@
     "questions": {
       "n": 966,
       "status": {
-        "kept": 912,
-        "dropped": 43,
-        "guessable": 11
+        "kept": 923,
+        "dropped": 43
       },
       "by_kind_steps_status": {
         "object": {
@@ -123,20 +106,18 @@
         },
         "yes_no": {
           "one_step": {
-            "kept": 234,
-            "guessable": 9
+            "kept": 243
           },
           "several_steps": {
-            "kept": 182,
-            "guessable": 2
+            "kept": 184
           }
         }
       }
     },
     "single_forms_kept": 299,
     "yes_no_kept": {
-      "yes": 206,
-      "no": 210
+      "yes": 214,
+      "no": 213
     },
     "data_problems": {
       "n": 0,
@@ -153,29 +134,22 @@
         "live_calls": 40,
         "cost": 2.735232,
         "live_cost": 2.127228
-      },
-      "guess": {
-        "calls": 427,
-        "live_calls": 348,
-        "cost": 0.024397,
-        "live_cost": 0.019841
       }
     }
   },
   "prompts_sha256": {
     "capqa_direct_system.v19": "c69b67b6af6c81b6c283e918d5c99b91cde2fd74260150c6c3e65272c0ac3a07",
-    "capqa_direct_user.v1": "ffa8385992ffe84f4a9ea59ca583874435a378d308fd6cc320806192969e0839",
-    "capqa_yes_no_guess_system.v1": "d8f7864f2a2861fa93548c17b5db5fe805799c67ab4cf3410a4c1f3635547750"
+    "capqa_direct_user.v1": "ffa8385992ffe84f4a9ea59ca583874435a378d308fd6cc320806192969e0839"
   },
   "models": {
-    "live_calls": 388,
-    "cached_calls": 93,
-    "spent": 2.147069,
+    "live_calls": 40,
+    "cached_calls": 14,
+    "spent": 2.127228,
     "max_calls": 0,
     "max_cost": 4.0,
     "usage_total": {
-      "prompt_tokens": 201626,
-      "completion_tokens": 229190
+      "prompt_tokens": 170471,
+      "completion_tokens": 195743
     },
     "call_cap": {
       "key": "capqa-gpt-2026-11-23",

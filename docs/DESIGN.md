@@ -22,8 +22,6 @@ scene (image, masks, tagged caption)
 one call to gpt-6.2-sol  ──►  JSON: questions (kind, steps, tags, answer, options, confidence, kept / corrected)
    │  program: check tags, steps and options; keep, flag or drop each question
    ▼
-one text-only call to gpt-6-luna per kept yes/no question (no image): can it be guessed?  ──►  status "guessable"
-   ▼
 direct_questions.jsonl  ──►  scripts/build_demo_site.py  ──►  static demo site
 ```
 
@@ -63,12 +61,9 @@ The model is never trusted on form. For every question the program:
 - checks the options: each is one listed object, wrong options are not the answer, an option does not repeat an
   object already named in the question;
 - marks a question with the same kind and text as an earlier kept one as a duplicate;
-- records `status` (kept, dropped, duplicate or guessable), the `reasons` and `flags` for things worth a look.
+- records `status` (kept, dropped or duplicate), the `reasons` and `flags` for things worth a look.
 
 Dropped questions stay in `direct_questions.jsonl` with their reasons and the model's original entry.
-
-A kept yes/no question then goes, as text only, to a small model that answers it without the image. A question it
-answers correctly and with certainty is marked `guessable` and is not counted as kept.
 
 An image with fewer than two listed objects gets no call.
 
@@ -97,22 +92,21 @@ Two conventions for editing the prompt:
 
 ## 4. The reference run
 
-`configs/direct_v19.yaml` on the 54 images of `concor_coconut_pancap_v92`; output in `examples/`, shown on the demo
-site. The counts come from the program and describe what was written, not whether each question is correct.
+`configs/direct_v19.yaml` on the 54 images of `concor_coconut_pancap_v92`; output in `examples/`. The counts come from the program and describe what was written, not whether each question is correct.
 
 | | |
 |---|---:|
 | Images called / failed | 54 / 0 |
 | Questions written | 966 |
-| Kept / dropped by the program / guessable without the image | 912 / 43 / 11 |
-| Kept, by kind: object / multi / yes_no | 336 / 160 / 416 |
+| Kept / dropped by the program | 923 / 43 |
+| Kept, by kind: object / multi / yes_no | 336 / 160 / 427 |
 | Kept object questions that also have a single-choice form | 299 |
-| Kept yes_no, by answer: yes / no | 206 / 210 |
-| Kept, by steps: one / two / three or more | 547 / 199 / 166 |
-| Kept, by confidence: high / medium / low | 803 / 109 / 0 |
-| Kept, by description: kept / corrected | 632 / 280 |
+| Kept yes_no, by answer: yes / no | 214 / 213 |
+| Kept, by steps: one / two / three or more | 556 / 201 / 166 |
+| Kept, by confidence: high / medium / low | 812 / 111 / 0 |
+| Kept, by description: kept / corrected | 640 / 283 |
 | Kept questions per image: median (min–max) | 17 (2–27) |
-| Cost at list prices | 2.76 USD (image calls 2.74, yes/no guesses 0.02) |
+| Cost at list prices | 2.74 USD |
 
 Of the 43 dropped questions, 38 are `multi` questions with an option that is already named in the question
 (`MULTI_OPTION_NAMED_IN_QUESTION`), 4 have the answer named in the question, 1 has no wrong option.

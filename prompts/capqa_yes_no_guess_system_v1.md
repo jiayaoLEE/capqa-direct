@@ -1,1 +1,0 @@
-You answer a yes/no question about a photo you cannot see. Guess from the words alone and common sense. Return JSON only: {"guess": "yes" or "no", "sure": true or false}. sure is true when you would be right about four times in five or more without the photo.

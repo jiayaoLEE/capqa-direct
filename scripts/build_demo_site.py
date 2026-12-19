@@ -228,13 +228,12 @@ def simplify_q(q: dict) -> dict:
         ans = opt(q["answer"]) if q.get("answer") else None
     else:
         ans = None
-    g = q.get("guess")
     return {"id": q["id"], "kind": q["kind"], "forms": q.get("forms") or [], "n": q.get("n_steps") or 1,
             "steps": [{"f": s["from"], "t": s["to"], "r": s.get("relation") or ""} for s in q.get("steps") or []],
             "tq": q.get("tagged_question") or q.get("question") or "", "ans": ans,
             "cor": [opt(o) for o in q.get("correct_options") or []], "wro": [opt(o) for o in q.get("wrong_options") or []],
             "st": q.get("status") or "kept", "why": [reason_label(r) for r in q.get("reasons") or []],
-            "guess": (g or {}).get("guess") if isinstance(g, dict) else None, "conf": q.get("confidence") or "",
+            "conf": q.get("confidence") or "",
             "desc": q.get("description") or "", "corr": q.get("correction") or ""}
 
 
@@ -245,13 +244,11 @@ def is_corrections_mode(traces: dict) -> bool:
 
 
 def status_group(st: str) -> str:
-    return "kept" if st == "kept" else ("guessed" if st == "guessable" else "dropped")
+    return "kept" if st == "kept" else "dropped"
 
 
-def trace_cost(t: dict) -> tuple[float, float]:
-    vis = sum(c.get("cost") or 0 for c in (t.get("direct_call") or {}).get("calls") or [])
-    gue = sum(c.get("cost") or 0 for c in t.get("direct_guess_calls") or [])
-    return vis, gue
+def trace_cost(t: dict) -> float:
+    return sum(c.get("cost") or 0 for c in (t.get("direct_call") or {}).get("calls") or [])
 
 
 # ---------------------------------------------------------------- example rule
@@ -288,7 +285,7 @@ def pick_example(recs: dict, corr: bool = False) -> tuple[str, dict, int]:
 
 C = {"q": "#2F6FDE", "a": "#E67814", "w": "#8C8C8C", "m": "#9646C8", "p": "#D62828", "ink": "#16232B", "mute": "#5B6870",
      "high": "#1E4FA8", "medium": "#4F86E3", "low": "#9DBCF0",
-     "s1": "#9DBCF0", "s2": "#4F86E3", "s3": "#1E4FA8", "kept": "#2E7D5B", "dropped": "#B0B6B3", "guessed": "#E0A526",
+     "s1": "#9DBCF0", "s2": "#4F86E3", "s3": "#1E4FA8", "kept": "#2E7D5B", "dropped": "#B0B6B3",
      "corrected": "#C2571A"}
 
 
@@ -426,7 +423,6 @@ def icon(name: str) -> str:
         "opts": "<circle cx='6' cy='7' r='2'/><circle cx='6' cy='17' r='2'/><path d='M10 7h10M10 17h10'/>",
         "dup": "<rect x='3' y='3' width='12' height='12' rx='2'/><rect x='9' y='9' width='12' height='12' rx='2'/>",
         "ban": "<circle cx='12' cy='12' r='8'/><path d='M6.5 6.5l11 11'/>",
-        "noimg": "<path d='M3 3l18 18'/><path d='M2 12s3.6-6 10-6c2 0 3.6.6 5 1.5M22 12s-3.6 6-10 6c-2 0-3.6-.6-5-1.5'/>",
         "img": "<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M3 16l5-5 4 4 3-3 6 6'/>",
         "list": "<path d='M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1'/>",
         "text": "<path d='M4 6h16M4 12h16M4 18h10'/>",
@@ -481,7 +477,7 @@ def walk_page(run: str, ex: dict, why: str, run_counts: dict, run_example: dict 
           f"<div class='col outq'><h4>Out: questions <span class='cnt'>{c['written']}</span></h4><div id='qlist2' class='qcards'></div></div>"
           "</div></section>")
     checks = [("num", "Numbers exist"), ("chain", "Steps connect"), ("opts", "Options valid"), ("dup", "No duplicates"),
-              ("ban", "Object not unusable"), ("noimg", "Yes/no answerable without image")]
+              ("ban", "Object not unusable")]
     chk = "".join(f"<li>{icon(i)}<span>{esc(t)}</span></li>" for i, t in checks)
     p3 = ("<section class='panel' data-panel='3'><div class='p3'>"
           f"<div class='chk'><h4>Program checks every question</h4><ul class='checks'>{chk}</ul></div>"
@@ -580,14 +576,11 @@ def stats_page(run: str, S: dict, corr: bool = False) -> str:
     if any(conf.values()):   # the confidence the vision model gave each kept question
         A.append(card("Kept questions by the model's confidence", donut([(lv, conf[lv], C[lv]) for lv in conf])))
     st = S["status"]
-    A.append(card("Written → kept", share_bar([("kept", st["kept"], C["kept"]), ("dropped", st["dropped"], C["dropped"]),
-                                               ("answerable without the image", st["guessed"], C["guessed"])])
+    A.append(card("Written → kept", share_bar([("kept", st["kept"], C["kept"]), ("dropped", st["dropped"], C["dropped"])])
                   + tiles([(st["written"], "written"), (st["kept"], "kept"), (S["images"], "images")])))
     co = S["cost"]
     A.append(card("Cost (USD)", tiles([(f"${co['per_image']:.4f}", "per image"), (f"${co['per_kept']:.4f}", "per kept question"),
-                                       (f"${co['total']:.2f}", "whole run")])
-                  + share_bar([("vision model", round(co["vision"], 3), C["q"]), ("text-only yes/no guess", round(co["guess"], 3), C["guessed"])],
-                              fmt="${}")))
+                                       (f"${co['total']:.2f}", "whole run")])))
     so, ex = S["single"], S["single_ex"]
     tot = so["single"] + so["open"]
     exh = ""
@@ -869,7 +862,7 @@ def build(run: str, out: Path, bench_arg: str | None) -> None:
     S = {"kind_steps": {k: Counter() for k in ("object", "multi", "yes_no")},
          "kind_conf": {k: Counter() for k in ("object", "multi", "yes_no")},
          "status": Counter(), "single": Counter(), "yes_no": Counter(), "problems": Counter(), "desc": Counter(),
-         "cost": {"vision": 0.0, "guess": 0.0}}
+         "cost": 0.0}
     per_img, cands = [], []
     for key, t in traces.items():
         scene = scenes[t["scene_id"]]
@@ -904,11 +897,11 @@ def build(run: str, out: Path, bench_arg: str | None) -> None:
                   "label": PROBLEM_LABEL.get(f"{p['kind']}/{p.get('sub')}" if p.get("sub") else p["kind"], p["kind"])}
                  for _, p in shown]
         cnt = Counter(status_group(q["st"]) for q in qs)
-        counts = {"written": len(qs), "kept": cnt["kept"], "dropped": cnt["dropped"], "guessed": cnt["guessed"]}
-        vis, gue = trace_cost(t)
+        counts = {"written": len(qs), "kept": cnt["kept"], "dropped": cnt["dropped"]}
+        vis = trace_cost(t)
         rec = {"key": key, "w": W, "h": H, "img": f"img/{key}.jpg", "size": sizes[key], "objects": objects, "rle": rle,
                "caption": t["inputs"].get("tagged_caption") or "", "questions": qs, "problems": probs, "counts": counts,
-               "marked": [], "cost": round(vis + gue, 6), "corr": corr}
+               "marked": [], "cost": round(vis, 6), "corr": corr}
         recs[key] = rec | {"marked_all": marked}
         (out / "data/img" / f"{key}.json").write_text(jdump(rec))
         kept = [q for q in qs if q["st"] == "kept"]
@@ -927,8 +920,7 @@ def build(run: str, out: Path, bench_arg: str | None) -> None:
         S["status"].update(counts)
         for p in probs:
             S["problems"][f"{p['k']}/{p['s']}" if p["s"] else p["k"]] += 1
-        S["cost"]["vision"] += vis
-        S["cost"]["guess"] += gue
+        S["cost"] += vis
         per_img.append({"objects": len(t["inputs"]["objects"]), "words": sizes[key]["n_words"], "all": len(kept),
                         "s2": sum(q["n"] == 2 for q in kept), "s3": sum(q["n"] >= 3 for q in kept)})
         for p, (idx, raw) in zip(probs, shown):
@@ -951,8 +943,7 @@ def build(run: str, out: Path, bench_arg: str | None) -> None:
     have = [f for f, v in feats.items() if v]
     lack = [f for f, v in feats.items() if not v]
     why = f"rule: {rule_text(corr)}. Pool {pool_n} images. Has {', '.join(have)}" + (f"; lacks {', '.join(lack)}" if lack else "")
-    run_counts = {"written": S["status"]["written"], "kept": S["status"]["kept"], "dropped": S["status"]["dropped"],
-                  "guessed": S["status"]["guessed"]}
+    run_counts = {"written": S["status"]["written"], "kept": S["status"]["kept"], "dropped": S["status"]["dropped"]}
     run_example = None
     if not any(q["st"] != "kept" for q in ex["questions"]):
         for k in sorted(recs):
@@ -971,9 +962,8 @@ def build(run: str, out: Path, bench_arg: str | None) -> None:
                          for g in [[r for r in per_img if lo <= r[ax] <= hi]]]
                     for ax in ("objects", "words")},
           "single_ex": single_example(recs, ex_key),
-          "cost": {"vision": S["cost"]["vision"], "guess": S["cost"]["guess"], "total": S["cost"]["vision"] + S["cost"]["guess"],
-                   "per_image": (S["cost"]["vision"] + S["cost"]["guess"]) / n_img,
-                   "per_kept": (S["cost"]["vision"] + S["cost"]["guess"]) / max(1, run_counts["kept"])}}
+          "cost": {"total": S["cost"], "per_image": S["cost"] / n_img,
+                   "per_kept": S["cost"] / max(1, run_counts["kept"])}}
 
     # data-problem examples
     pcards, chosen, kind_pick = [], defaultdict(list), {}
@@ -1052,8 +1042,8 @@ def build(run: str, out: Path, bench_arg: str | None) -> None:
     print(f"run {run}: {n_img} images, bench {bench}/{set_}, size grid: {size_src}")
     print(f"example image {ex_key}: {why}")
     print(f"mode: {'corrections (no data problems; questions labelled kept / corrected)' if corr else 'data problems'}")
-    print(f"questions written {run_counts['written']}, kept {run_counts['kept']}, dropped {run_counts['dropped']}, "
-          f"guessed {run_counts['guessed']}; data problems {sum(S['problems'].values())}"
+    print(f"questions written {run_counts['written']}, kept {run_counts['kept']}, dropped {run_counts['dropped']}"
+          f"; data problems {sum(S['problems'].values())}"
           + (f"; kept questions corrected {S['desc'].get('corrected', 0)}, description kept {S['desc'].get('kept', 0)}"
              if corr else ""))
     print(f"objects without mask: {missing or 'none'}")
@@ -1123,7 +1113,7 @@ def check(out: Path) -> list:
 
 CSS = r"""
 :root{--bg:#F6F7F4;--card:#fff;--ink:#16232B;--mute:#5B6870;--line:#E0E4E1;--chip:#EEF1EF;
---q:#2F6FDE;--a:#E67814;--w:#8C8C8C;--m:#9646C8;--p:#D62828;--kept:#2E7D5B;--drop:#B0B6B3;--guess:#E0A526;--corr:#C2571A}
+--q:#2F6FDE;--a:#E67814;--w:#8C8C8C;--m:#9646C8;--p:#D62828;--kept:#2E7D5B;--drop:#B0B6B3;--corr:#C2571A}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
@@ -1203,7 +1193,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .qc.nk{opacity:.72;background:#FAFAF8}
 .pill{font-size:10.5px;border-radius:999px;padding:0 7px;background:var(--chip);color:var(--ink);font-weight:600;white-space:nowrap}
 .pill.k-object{background:#E3ECFB;color:#1E4FA8}.pill.k-multi{background:#F0E6F8;color:#6B2F99}.pill.k-yes_no{background:#E6F2EC;color:#22644A}
-.pill.sc{background:#FCEBDD;color:#A4520D}.pill.st-dropped{background:#ECEEED;color:#555}.pill.st-guessed{background:#FBF0D6;color:#8A6200}
+.pill.sc{background:#FCEBDD;color:#A4520D}.pill.st-dropped{background:#ECEEED;color:#555}
 .pill.ns{background:transparent;border:1px solid var(--line)}
 .pill.d-kept{background:transparent;border:1px solid #CFE3D8;color:var(--kept)}.pill.d-corrected{background:#FBE6D9;color:#9A4310}
 .ccr{font-size:12px;line-height:1.35;color:#6E3410;background:#FDF1E8;border-radius:6px;padding:3px 8px;margin-top:4px}
@@ -1446,7 +1436,7 @@ function kindLabel(q){return q.kind==='object'?'object':q.kind==='multi'?'multi-
 function pills(q){let s=`<span class="pill k-${q.kind}">${kindLabel(q)}</span>`;
   if(q.kind==='object'&&q.forms.includes('single'))s+=`<span class="pill sc">single-choice</span>`;
   s+=`<span class="pill ns">${q.n} step${q.n>1?'s':''}</span>`;
-  if(q.st!=='kept')s+=`<span class="pill st-${q.st==='guessable'?'guessed':'dropped'}">${q.st==='guessable'?'answerable without the image':'dropped'}</span>`;
+  if(q.st!=='kept')s+=`<span class="pill st-dropped">dropped</span>`;
   if(q.desc)s+=`<span class="pill d-${q.desc==='corrected'?'corrected':'kept'}">${q.desc==='corrected'?'corrected':'kept'}</span>`;
   return s}
 function shortAns(q){if(q.kind==='yes_no')return `<span class="answ">${esc(String(q.ans||'').toUpperCase())}</span>`;
@@ -1508,7 +1498,7 @@ class Viewer{
   }
   detail(q){
     const r=rolesOf(q);let s=`<div class="meta" style="margin-bottom:4px">${pills(q)}</div><div class="big">${tagged(q.tq,r)}</div>`;
-    if(q.kind==='yes_no')s+=`<div class="orow">answer <span class="yn">${esc(String(q.ans||'').toUpperCase())}</span>${q.guess?`<span class="pill st-guessed">text-only guess: ${esc(q.guess)}</span>`:''}</div>`;
+    if(q.kind==='yes_no')s+=`<div class="orow">answer <span class="yn">${esc(String(q.ans||'').toUpperCase())}</span></div>`;
     else if(q.kind==='object'){s+=`<div class="orow">answer ${q.ans?oc(q.ans,'a',1):''}</div>`;if(q.wro.length)s+=`<div class="orow">wrong options ${q.wro.map(o=>oc(o,'w')).join('')}</div>`}
     else{s+=`<div class="orow">correct ${q.cor.map(o=>oc(o,'a',1)).join('')}</div><div class="orow">wrong ${q.wro.map(o=>oc(o,'w')).join('')}</div>`}
     if(q.why&&q.why.length)s+=`<div class="orow"><span class="pill st-dropped">${esc(q.why.join(' · '))}</span></div>`;
@@ -1533,8 +1523,8 @@ class Viewer{
   stopPlay(){if(this.timer){clearInterval(this.timer);this.timer=null}}
 }
 function statusBar(c){const t=c.written||1;
-  return `<div class="sbar"><i style="width:${100*c.kept/t}%;background:var(--kept)"></i><i style="width:${100*c.dropped/t}%;background:var(--drop)"></i><i style="width:${100*c.guessed/t}%;background:var(--guess)"></i></div>`+
-  `<div class="slab"><span><b>${c.written}</b>written</span><span><i style="background:var(--kept)"></i><b>${c.kept}</b>kept</span><span><i style="background:var(--drop)"></i><b>${c.dropped}</b>dropped</span><span><i style="background:var(--guess)"></i><b>${c.guessed}</b>answerable without the image</span></div>`}
+  return `<div class="sbar"><i style="width:${100*c.kept/t}%;background:var(--kept)"></i><i style="width:${100*c.dropped/t}%;background:var(--drop)"></i></div>`+
+  `<div class="slab"><span><b>${c.written}</b>written</span><span><i style="background:var(--kept)"></i><b>${c.kept}</b>kept</span><span><i style="background:var(--drop)"></i><b>${c.dropped}</b>dropped</span></div>`}
 """
 
 WALK_JS = r"""
@@ -1592,7 +1582,7 @@ function initStep3(){if(s3)return;s3=true;
   if(!q&&WALK.runex){q=WALK.runex.q;from=`<div class="hint">from image ${esc(WALK.runex.key)}</div>`}
   const el=document.getElementById('dropex');
   if(!q){el.innerHTML='<div class="hint">every question kept</div>';return}
-  const why=q.st==='guessable'?`Answerable without the image (text-only guess “${esc(q.guess)}”)`:esc((q.why||[]).join(' · ')||'dropped');
+  const why=esc((q.why||[]).join(' · ')||'dropped');
   el.innerHTML=qcard(q,false)+`<div class="why">${why}</div>`+from;
 }
 const h=H.get();go(h.step||'1',false);

@@ -1,4 +1,4 @@
-"""Direct mode, one image: the one call, the program checks of questions and data problems, the yes / no guess.
+"""Direct mode, one image: the one call, the program checks of questions and data problems.
 A scripted provider stands in for the model; no network, no real data."""
 import re
 
@@ -24,14 +24,12 @@ D_YES = {"kind": "yes_no", "steps": [{"from": [1], "relation": "walking on", "to
          "question": "Is <the boy:1> walking on <the road:2>?", "answer": "Yes", "relation": ["spatial"], "confidence": "high"}
 
 
-def _direct_run(tmp_path, monkeypatch, scene, out, cache="d", guess=None, **extra):
-    sc = Scripted(out, guess)
+def _direct_run(tmp_path, monkeypatch, scene, out, cache="d", **extra):
+    sc = Scripted(out)
     monkeypatch.setitem(PROVIDERS, "scripted", sc)
     ctx = RunContext(run_id="t", seed=1, params={}, models=ModelGateway(tmp_path / f"{cache}.sqlite", {}), root=tmp_path)
     role = {"provider": "scripted", "model": "m"}
     cfg = {**DIRECT_CFG, **extra}
-    if cfg.get("yes_no_guess"):
-        cfg["guesser"] = role
     return sc, ScenePipeline(cfg, Role("reviewer", role)).run(ctx, tmp_path, "ds", scene)
 
 
@@ -49,10 +47,10 @@ def test_direct_one_call_end_to_end(scene, tmp_path, monkeypatch):
     multi = {**D_MULTI, "correct_options": ["<the first dog:4>"], "wrong_options": ["<the tree:3>", "<the road:2>"],
              "steps": [{"from": [1], "relation": "followed by", "to": [4]}]}
     out = {"data_problems": problems, "questions": [D_OBJ, multi, D_YES, yes_reported, {**D_OBJ, "question": "what is <the boy:1> walking on"}]}
-    sc, t = _direct_run(tmp_path, monkeypatch, scene, out, yes_no_guess=True, guess={"guess": "yes", "sure": True})
+    sc, t = _direct_run(tmp_path, monkeypatch, scene, out)
     image_calls = [r for r in sc.requests if r["n_images"]]
     assert len(image_calls) == 1 and image_calls[0]["n_images"] == 2                    # original + marked, one call
-    assert [r["prompt"] for r in sc.requests if not r["n_images"]] == ["Question: Is the boy walking on the road?"]
+    assert len(sc.requests) == 1                                                          # no other call
     req = image_calls[0]
     assert req["system"] == load_prompt("capqa_direct_system.v19").strip()
     assert "image_key: 1" in req["prompt"] and "1: A boy" in req["prompt"] and "{{" not in req["prompt"]
@@ -62,16 +60,16 @@ def test_direct_one_call_end_to_end(scene, tmp_path, monkeypatch):
     dc = t["direct_call"]
     assert dc["system_prompt"] == "capqa_direct_system.v19" and dc["user_prompt"] == "capqa_direct_user.v1"
     assert dc["error"] is None and dc["parsed"] == out and len(dc["calls"]) == 1 and dc["user"] == req["prompt"]
-    assert dc["images"][0] == "Image 1: The original image." and len(t["direct_guess_calls"]) == 1
+    assert dc["images"][0] == "Image 1: The original image."
     qs = t["direct_questions"]
     assert [(q["id"], q["kind"], q["status"]) for q in qs] == [
-        ("d1", "object", "kept"), ("d2", "multi", "kept"), ("d3", "yes_no", "guessable"), ("d4", "yes_no", "dropped"),
+        ("d1", "object", "kept"), ("d2", "multi", "kept"), ("d3", "yes_no", "kept"), ("d4", "yes_no", "dropped"),
         ("d5", "object", "duplicate")]
     assert qs[0]["forms"] == ["open", "single"] and qs[0]["n_steps"] == 1 and qs[0]["question"] == "What is the boy walking on?"
     assert qs[0]["answer"] == {"phrase": "the road", "ids": [2], "object_ids": ["road"]}
     assert [o["object_ids"] for o in qs[0]["wrong_options"]] == [["tree"], ["dog1"]] and qs[0]["flags"] == []
     assert qs[1]["forms"] == ["multi"] and [o["ids"] for o in qs[1]["correct_options"]] == [[4]]
-    assert qs[2]["answer"] == "yes" and qs[2]["guess"] == {"guess": "yes", "sure": True}
+    assert qs[2]["answer"] == "yes"
     assert qs[3]["reasons"] == ["USES_REPORTED_OBJECT"] and qs[4]["reasons"] == ["DUPLICATE_OF:d1"]
     dp = t["data_problems"]
     assert [p["kind"] for p in dp] == ["mask", "caption_wrong", "caption_unconfirmed", "noise"]
@@ -82,15 +80,15 @@ def test_direct_one_call_end_to_end(scene, tmp_path, monkeypatch):
     rows = direct_rows(t)
     assert [r["id"] for r in rows] == ["d1", "d2", "d3", "d4", "d5"] and rows[0]["scene_id"] == "t:1" and rows[0]["image_key"] == "1"
     assert rows[0]["spans"][0]["object_ids"] == ["boy"] and rows[0]["tagged_question"] == D_OBJ["question"]
-    assert "proposed" not in rows[0] and rows[3]["proposed"] == yes_reported and "guess" in rows[2] and "guess" not in rows[0]
+    assert "proposed" not in rows[0] and rows[3]["proposed"] == yes_reported
     prow = problem_rows(t)
     assert len(prow) == 4 and prow[0]["kind"] == "mask" and prow[0]["ids"] == [5] and prow[1]["quote"] == problems[1]["quote"]
     s = direct_summary([t], rows, prow)
     assert s["images"] == {"called": 1, "failed": 0, "skipped": 0}
-    assert s["questions"]["by_kind_steps_status"]["yes_no"] == {"one_step": {"guessable": 1, "dropped": 1}}
-    assert s["single_forms_kept"] == 1 and s["yes_no_kept"] == {"yes": 0, "no": 0}
+    assert s["questions"]["by_kind_steps_status"]["yes_no"] == {"one_step": {"kept": 1, "dropped": 1}}
+    assert s["single_forms_kept"] == 1 and s["yes_no_kept"] == {"yes": 1, "no": 0}
     assert s["data_problems"]["by_kind"]["mask"] == 1 and s["data_problems"]["images_with_kind"]["caption_wrong"] == 1
-    assert s["cost_by_step"]["direct"]["calls"] == 1 and s["cost_by_step"]["guess"]["calls"] == 1
+    assert list(s["cost_by_step"]) == ["direct"] and s["cost_by_step"]["direct"]["calls"] == 1
 
 
 def test_direct_question_checks(scene):
@@ -232,15 +230,17 @@ def test_direct_skip_parse_error_and_settings(scene, tmp_path, monkeypatch):
     sc, t = _direct_run(tmp_path, monkeypatch, scene, {"data_problems": [], "questions": [D_YES]}, cache="all",
                         review_all_masks=True, marks_layout="spread")
     assert t["review_all_masks"] and "\n6: unnamed" in t["direct_call"]["user"]
-    assert t["direct_questions"][0]["status"] == "kept" and "direct_guess_calls" not in t        # no guess without the switch
+    assert t["direct_questions"][0]["status"] == "kept"
     role = Role("r", {"provider": "scripted", "model": "m"})
     p = ScenePipeline(DIRECT_CFG, role)
-    assert p.direct_min_things == 2 and p.guesser is None
+    assert p.direct_min_things == 2
     for bad in ({"question_tags": False}, {"direct_system_prompt": None}, {"direct_user_prompt": None},
-                {"direct": False}, {"direct_min_things": -1}, {"yes_no_guess": True}, {"marks_layout": "x"}):
+                {"direct": False}, {"direct_min_things": -1}, {"marks_layout": "x"}):
         with pytest.raises(ValueError):
             ScenePipeline({**DIRECT_CFG, **bad}, role)
-    assert ScenePipeline({**DIRECT_CFG, "yes_no_guess": True, "guesser": {"provider": "scripted", "model": "m"}}, role).guesser
+    for removed in ({"yes_no_guess": True}, {"guesser": {"provider": "scripted", "model": "m"}}):     # removed settings
+        with pytest.raises(ValueError, match="removed settings"):
+            ScenePipeline({**DIRECT_CFG, **removed}, role)
 
 
 def test_direct_description_and_correction(scene, tmp_path, monkeypatch):
@@ -286,7 +286,6 @@ def test_direct_prompts_load_and_fill(scene, tmp_path, version="capqa_direct_sys
     assert s == system.strip() and "{{" not in user and "}}" not in user
     assert user.startswith("image_key: 1\n") and tags.object_list_text(inp["objects"]) in user and inp["tagged_caption"] in user
     assert [b["type"] for b in blocks].count("image") == 1 + len(inp["marks"]["files"])
-    assert "{{" not in load_prompt("capqa_yes_no_guess_system.v1")
 
 
 def test_all_masks_inputs(scene, tmp_path):

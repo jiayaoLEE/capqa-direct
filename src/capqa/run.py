@@ -21,7 +21,7 @@ Model calls go through ``capqa.gateway.ModelGateway``: cached in ``data/model_ca
 The manifest's ``direct`` block counts the images called / skipped / failed, the questions by kind x one step /
 several steps x status, the single-choice forms and the yes / no answers kept, the data problems by kind and by
 kind/sub (and the images with each), the listed objects excluded and those reported as mask/link, and the calls and
-cost of each step (direct, guess).
+cost of the direct calls.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from . import METHOD_ID, METHOD_VERSION, marks, tags
 from .calls import Role, RunContext, prompts_sha256
 from .gateway import ModelGateway, NotRunnable
 from .paths import Layout
-from .pipeline import GUESS_PROMPT, TRACE_SCHEMA, ScenePipeline, excludes
+from .pipeline import TRACE_SCHEMA, ScenePipeline, excludes
 from .scenes import load_scenes
 from .util import append_jsonl, load_dotenv, now_iso, read_yaml, write_json, write_jsonl
 
@@ -45,15 +45,13 @@ DIRECT_ROW_KEYS = ("id", "kind", "forms", "n_steps", "steps", "question", "tagge
 
 
 def direct_rows(trace: dict) -> list:
-    """One row per question of the image's call (kept or not). ``guess`` for a guessed yes / no question;
-    ``question_as_written``, ``steps_error``, ``tag_error`` when present; ``proposed`` (the model's entry) for a
+    """One row per question of the image's call (kept or not). ``question_as_written``, ``steps_error``, ``tag_error`` when present; ``proposed`` (the model's entry) for a
     question that is not kept."""
     rows = []
     for q in trace.get("direct_questions") or []:
         rows.append({"scene_id": trace["scene_id"], "image_key": trace["image_key"], **{k: q.get(k) for k in DIRECT_ROW_KEYS},
-                     **({"guess": q["guess"]} if "guess" in q else {}),
                      **{k: q[k] for k in ("question_as_written", "steps_error", "tag_error") if k in q},
-                     **({"proposed": q["proposed"]} if q["status"] not in ("kept", "guessable") else {})})
+                     **({"proposed": q["proposed"]} if q["status"] != "kept" else {})})
     return rows
 
 
@@ -73,7 +71,7 @@ def _step_calls(calls: list) -> dict:
 def direct_summary(done: list, rows: list, problems: list) -> dict:
     """The manifest's counts. Images: called (the call was made), failed (called, no valid JSON), skipped (no call:
     fewer than direct_min_things listed objects). Questions by kind x one_step / several_steps (no_steps when the steps
-    are invalid) x status. Cost by step: every gateway call record of the direct calls and the guess calls (cost counts
+    are invalid) x status. Cost by step: every gateway call record of the direct calls (cost counts
     cached calls at their price too; live_cost only the calls made now)."""
     called = [t for t in done if "direct_call" in t]
     by = {}
@@ -101,8 +99,7 @@ def direct_summary(done: list, rows: list, problems: list) -> dict:
                               "objects_excluded": len({x for p in problems if excludes(p) for x in ids_of(p)}),
                               "objects_mask_link": len({x for p in problems if p.get("valid") and p.get("kind") == "mask"
                                                         and p.get("sub") == "link" for x in ids_of(p)})},
-            "cost_by_step": {"direct": _step_calls([c for t in called for c in t["direct_call"]["calls"]]),
-                             "guess": _step_calls([c for t in called for c in t.get("direct_guess_calls") or []])}}
+            "cost_by_step": {"direct": _step_calls([c for t in called for c in t["direct_call"]["calls"]])}}
 
 
 def main(argv=None) -> int:
@@ -163,7 +160,7 @@ def main(argv=None) -> int:
                            cache_only=args.cache_only)
     ctx = RunContext(run_id=cfg["run_id"], seed=int(cfg.get("seed", 42)), params=cfg, models=gateway, root=root)
     try:
-        gateway.preflight({reviewer.pair(), *([pipe.guesser.pair()] if pipe.guesser else [])})
+        gateway.preflight({reviewer.pair()})
     except NotRunnable as e:
         print(f"not runnable: {e}", file=sys.stderr)
         return 2
@@ -209,12 +206,12 @@ def main(argv=None) -> int:
            "versions": {"trace": TRACE_SCHEMA, "tags": tags.TAGS_VERSION,
                         "marks": marks.SPREAD_VERSION if pipe.marks_layout == "spread" else marks.MARKS_VERSION},
            "marks_layout": pipe.marks_layout, "review_marks": pipe.review_marks, "question_tags": pipe.question_tags,
-           "yes_no_guess": pipe.yes_no_guess, "review_all_masks": pipe.review_all_masks,
+           "review_all_masks": pipe.review_all_masks,
            "n_images_multi_call": sum(t.get("n_image_calls", 0) > 1 for t in done),
            "images_multi_call": {t["image_key"]: t["n_image_calls"] for t in done if t.get("n_image_calls", 0) > 1},
            "direct": {"system_prompt": pipe.direct_prompts[0], "user_prompt": pipe.direct_prompts[1],
                       "min_things": pipe.direct_min_things, **direct_summary(done, drows, prows)},
-           "prompts_sha256": prompts_sha256([*pipe.direct_prompts, *([GUESS_PROMPT] if pipe.yes_no_guess else [])]),
+           "prompts_sha256": prompts_sha256(list(pipe.direct_prompts)),
            "models": gateway.stats()}
     write_json(run_dir / "run_manifest.json", man)
     print(f"{cfg['run_id']}: {len(done)}/{len(scenes)} images; live calls {gateway.live_calls}, cached "
