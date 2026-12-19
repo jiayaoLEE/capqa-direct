@@ -5,7 +5,7 @@ the image, its segmentation masks and its tagged caption, and writes questions a
 object named in a question, an answer or an option is linked to a mask of the image by its number. A program then
 checks every question and keeps, flags or drops it.
 
-- Live demo (54 images, prompt v19): <https://jyl7777-capqa-demo.static.hf.space/direct/>
+- Live demo (54 images, 923 kept questions, prompt v19): <https://jyl7777-capqa-demo.static.hf.space/direct/>
 - Design notes (why the prompt and the checks look the way they do, known limitations): [docs/DESIGN.md](docs/DESIGN.md).
 - The prompt, in full: [docs/PROMPT.md](docs/PROMPT.md).
 
