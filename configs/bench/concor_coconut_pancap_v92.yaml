@@ -1,0 +1,95 @@
+# Bench set, frozen: never edit; make a new bench id instead.
+# Stratified sample (3 x 3 cells of masks x caption words, 6 per cell); no held-out images.
+bench_set_id: concor_coconut_pancap_v92
+dataset: concor_coconut_pancap
+config: coconut_pancap
+split: train
+source_version: hf:UWGZQ/ConCor-1-Data@7854c217
+inputs:
+  parquet: data/raw/coconut_pancap.parquet
+  coco_panoptic: data/raw/panoptic_train2017.json
+  parquet_sha256: 2afaaee4376ab2994b471ef8c2a8a2b0ba66e41f0731f3578429d7984bda883a
+  coco_panoptic_sha256: 560a90a275c65b089d4944fbd8d44d04c57d2e36bf7f66597f367cc4a42bfbbb
+sampling:
+  seed: 20261207
+  population: 100052
+  method: 'stratified: every image goes to one of 3 x 3 cells by n_masks and n_words; within each cell the image ids are sorted
+    by sha256(''<seed>:<image_id>'') and the first n_per_cell go to dev; no other filter. dev_image_ids lists the cells in
+    order (masks bin, then words bin)'
+  measures:
+    n_masks: number of entries of segments_json (every mask of the image)
+    n_words: number of whitespace-separated words of caption
+  cells:
+    n_masks:
+    - <= 6
+    - 7-12
+    - '> 12'
+    n_words:
+    - <= 45
+    - 46-70
+    - '> 70'
+  n_per_cell: 6
+  n_dev: 54
+  n_heldout: 0
+  excluded_bench_sets:
+  - concor_coconut_pancap_v1 (dev + heldout)
+  - concor_coconut_pancap_v91 (dev)
+  n_excluded: 180
+  excluded_note: the listed images of excluded_bench_sets are removed from the population first
+command: python scripts/sample_images.py --bench concor_coconut_pancap_v92
+dev_image_ids:
+- 000000296700
+- '000000202010'
+- 000000280619
+- '000000426355'
+- 000000490016
+- 000000186147
+- '000000103267'
+- '000000033300'
+- 000000097346
+- 000000508811
+- 000000090349
+- '000000050672'
+- 000000572289
+- '000000371427'
+- 000000053788
+- '000000075423'
+- 000000530439
+- '000000142130'
+- 000000409208
+- 000000406957
+- 000000548174
+- '000000101660'
+- '000000432160'
+- 000000282674
+- 000000117922
+- 000000185476
+- '000000470762'
+- '000000216320'
+- 000000070985
+- 000000151382
+- 000000465090
+- 000000155618
+- 000000183040
+- 000000239668
+- '000000445334'
+- 000000543385
+- '000000234147'
+- 000000275969
+- 000000268316
+- 000000540694
+- 000000105865
+- 000000010478
+- '000000223755'
+- 000000062293
+- 000000080044
+- '000000510665'
+- 000000254797
+- '000000242631'
+- '000000201261'
+- '000000256607'
+- '000000345047'
+- 000000198600
+- 000000547079
+- '000000170267'
+heldout_image_ids: []

@@ -1,0 +1,208 @@
+{
+  "run_id": "capqa_v103_sol_direct_v19_pancapstrata54",
+  "method": "capqa.v0",
+  "at": "2026-12-12T09:14:44+00:00",
+  "config": {
+    "run_id": "capqa_v103_sol_direct_v19_pancapstrata54",
+    "bench_set": "concor_coconut_pancap_v92",
+    "set": "dev",
+    "scene_limit": 54,
+    "workers": 4,
+    "seed": 42,
+    "direct": true,
+    "direct_system_prompt": "capqa_direct_system.v19",
+    "direct_option_words_after_tag": true,
+    "direct_user_prompt": "capqa_direct_user.v1",
+    "direct_min_things": 2,
+    "question_tags": true,
+    "review_all_masks": true,
+    "marks_layout": "spread",
+    "yes_no_guess": true,
+    "reviewer": {
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "max_tokens": 48000,
+      "response_format": "json_object",
+      "api": "responses",
+      "prompt_cache": "split_explicit",
+      "prompt_cache_key": "capqa-v103-sol"
+    },
+    "guesser": {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "max_tokens": 2000,
+      "response_format": "json_object"
+    },
+    "models": {
+      "allow_paid_api": true,
+      "max_cost": 4.0,
+      "pricing": {
+        "gpt-6-luna": {
+          "input_per_mtok": 0.1,
+          "cached_input_per_mtok": 0.01,
+          "cache_write_per_mtok": 0.125,
+          "output_per_mtok": 0.5,
+          "currency": "USD"
+        },
+        "gpt-6.1-terra": {
+          "input_per_mtok": 1.0,
+          "cached_input_per_mtok": 0.05,
+          "cache_write_per_mtok": 1.25,
+          "output_per_mtok": 5.0,
+          "currency": "USD"
+        },
+        "gpt-6.2-sol": {
+          "input_per_mtok": 2.0,
+          "cached_input_per_mtok": 0.1,
+          "cache_write_per_mtok": 2.5,
+          "output_per_mtok": 10.0,
+          "currency": "USD"
+        }
+      }
+    }
+  },
+  "bench_set": "concor_coconut_pancap_v92",
+  "dataset": "concor_coconut_pancap",
+  "set": "dev",
+  "n_images": 54,
+  "n_images_done": 54,
+  "failed": [],
+  "stopped": null,
+  "n_questions": 0,
+  "status": {},
+  "versions": {
+    "trace": "capqa_trace.v1",
+    "tags": "capqa_tags.v1",
+    "marks": "capqa_marks_spread.v5"
+  },
+  "marks_layout": "spread",
+  "review_marks": true,
+  "question_tags": true,
+  "yes_no_guess": true,
+  "review_all_masks": true,
+  "n_images_multi_call": 0,
+  "images_multi_call": {},
+  "direct": {
+    "system_prompt": "capqa_direct_system.v19",
+    "user_prompt": "capqa_direct_user.v1",
+    "min_things": 2,
+    "images": {
+      "called": 54,
+      "failed": 0,
+      "skipped": 0
+    },
+    "questions": {
+      "n": 966,
+      "status": {
+        "kept": 912,
+        "dropped": 43,
+        "guessable": 11
+      },
+      "by_kind_steps_status": {
+        "object": {
+          "one_step": {
+            "kept": 224,
+            "dropped": 3
+          },
+          "several_steps": {
+            "kept": 112,
+            "dropped": 1
+          }
+        },
+        "multi": {
+          "one_step": {
+            "kept": 89,
+            "dropped": 4
+          },
+          "several_steps": {
+            "dropped": 35,
+            "kept": 71
+          }
+        },
+        "yes_no": {
+          "one_step": {
+            "kept": 234,
+            "guessable": 9
+          },
+          "several_steps": {
+            "kept": 182,
+            "guessable": 2
+          }
+        }
+      }
+    },
+    "single_forms_kept": 299,
+    "yes_no_kept": {
+      "yes": 206,
+      "no": 210
+    },
+    "data_problems": {
+      "n": 0,
+      "by_kind": {},
+      "images_with_kind": {},
+      "by_kind_sub": {},
+      "images_with_kind_sub": {},
+      "objects_excluded": 0,
+      "objects_mask_link": 0
+    },
+    "cost_by_step": {
+      "direct": {
+        "calls": 54,
+        "live_calls": 40,
+        "cost": 2.735232,
+        "live_cost": 2.127228
+      },
+      "guess": {
+        "calls": 427,
+        "live_calls": 348,
+        "cost": 0.024397,
+        "live_cost": 0.019841
+      }
+    }
+  },
+  "prompts_sha256": {
+    "capqa_direct_system.v19": "c69b67b6af6c81b6c283e918d5c99b91cde2fd74260150c6c3e65272c0ac3a07",
+    "capqa_direct_user.v1": "ffa8385992ffe84f4a9ea59ca583874435a378d308fd6cc320806192969e0839",
+    "capqa_yes_no_guess_system.v1": "d8f7864f2a2861fa93548c17b5db5fe805799c67ab4cf3410a4c1f3635547750"
+  },
+  "models": {
+    "live_calls": 388,
+    "cached_calls": 93,
+    "spent": 2.147069,
+    "max_calls": 0,
+    "max_cost": 4.0,
+    "usage_total": {
+      "prompt_tokens": 201626,
+      "completion_tokens": 229190
+    },
+    "global_cap": null,
+    "global_spent": null,
+    "call_cap": {
+      "key": "capqa-gpt-2026-11-23",
+      "file": "data/call_cap.json",
+      "max_calls": null,
+      "max_cost": 100.0,
+      "pricing": {
+        "gpt-6-luna": {
+          "input_per_mtok": 0.1,
+          "output_per_mtok": 0.5,
+          "currency": "USD"
+        },
+        "gpt-6.1-terra": {
+          "input_per_mtok": 1.0,
+          "output_per_mtok": 5.0,
+          "currency": "USD"
+        },
+        "gpt-6.2-sol": {
+          "input_per_mtok": 2.0,
+          "output_per_mtok": 10.0,
+          "currency": "USD"
+        }
+      }
+    },
+    "call_cap_used": 13572,
+    "call_cap_cost": 96.127319
+  }
+}

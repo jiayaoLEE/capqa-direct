@@ -1,0 +1,28 @@
+# Direct mode, system prompt capqa_direct_system.v19 (the default configuration).
+# Per image one call (reviewer role) writes the questions; a text-only call (guesser role) checks each kept yes / no
+# question. Run: python -m capqa.run configs/direct_v19.yaml [--limit N] [--dry-run]
+run_id: capqa_direct_v19
+bench_set: concor_coconut_pancap_v92     # the 54 stratified images (configs/bench/concor_coconut_pancap_v92.yaml)
+set: dev
+scene_limit: 54
+workers: 4                                     # images processed in parallel
+seed: 42
+direct: true                                   # one call per image writes the questions
+direct_system_prompt: capqa_direct_system.v19
+direct_option_words_after_tag: true            # an option is one tag plus any words after it ("<the jug:7> on the left")
+direct_user_prompt: capqa_direct_user.v1
+direct_min_things: 2                           # no call for an image with fewer than 2 listed objects
+question_tags: true                            # objects, spans and object_ids come from the tags
+review_all_masks: true                         # every mask of the scene numbered, drawn and listed (by its dataset label) after the caption's objects
+marks_layout: spread                           # marks.py layout spread
+yes_no_guess: true                             # text only, one call per kept yes / no question (prompt capqa_yes_no_guess_system.v1)
+# prompt_cache_key is sent to the API and is part of the model-cache key: keep it to replay the cached responses.
+reviewer: {provider: openai, model: gpt-6.2-sol, effort: medium, max_tokens: 48000, response_format: json_object, api: responses, prompt_cache: split_explicit, prompt_cache_key: capqa-v103-sol}
+guesser:  {provider: openai, model: gpt-6-luna,    effort: low,    max_tokens: 2000, response_format: json_object}
+models:
+  allow_paid_api: true
+  max_cost: 4.0          # hard limit of live spending in this run (USD, from pricing)
+  pricing:
+    gpt-6-luna:    {input_per_mtok: 0.10, cached_input_per_mtok: 0.01, cache_write_per_mtok: 0.125, output_per_mtok: 0.50, currency: USD}
+    gpt-6.1-terra: {input_per_mtok: 1.00, cached_input_per_mtok: 0.05, cache_write_per_mtok: 1.25, output_per_mtok: 5.00, currency: USD}
+    gpt-6.2-sol:   {input_per_mtok: 2.00, cached_input_per_mtok: 0.10, cache_write_per_mtok: 2.50, output_per_mtok: 10.00, currency: USD}
