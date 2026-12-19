@@ -62,7 +62,8 @@ The model is never trusted on form. For every question the program:
 - checks that the steps are valid and connect into one chain;
 - checks the options: each is one listed object, wrong options are not the answer, an option does not repeat an
   object already named in the question;
-- records `status` (kept, dropped or guessable), the `reasons` of a drop and `flags` for things worth a look.
+- marks a question with the same kind and text as an earlier kept one as a duplicate;
+- records `status` (kept, dropped, duplicate or guessable), the `reasons` and `flags` for things worth a look.
 
 Dropped questions stay in `direct_questions.jsonl` with their reasons and the model's original entry.
 
@@ -153,6 +154,6 @@ Of the 43 dropped questions, 38 are `multi` questions with an option that is alr
 
 - Change one thing per run, on the same images, and name the run by what changed.
 - Prompt files are versioned by file name and never edited in place; a change is a new file and a new config.
-- Every model call goes through the gateway: cached, written to the ledger, and refused when a spending limit would
-  be exceeded. Raise a limit on purpose; do not remove it.
+- Every model call goes through the gateway: cached, written to the ledger, and not started once a spending limit
+  is reached. Raise a limit on purpose; do not remove it.
 - Run `--dry-run` first: it builds every request and makes no call.

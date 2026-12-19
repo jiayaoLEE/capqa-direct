@@ -124,7 +124,7 @@ def main(argv=None) -> int:
         raise SystemExit("runs use the dev set of a bench set only")
     scenes = list(load_scenes(lay.scenes(cfg["bench_set"], set_name)))
     if not scenes:
-        raise SystemExit(f"no scenes at {lay.scenes(cfg['bench_set'], set_name)} (build them: python scripts/sample_images.py)")
+        raise SystemExit(f"no scenes at {lay.scenes(cfg['bench_set'], set_name)} (build them: python -m capqa.scenes.bench build {cfg['bench_set']})")
     limit = args.limit or int(cfg.get("scene_limit") or 0)
     scenes = scenes[:limit] if limit else scenes
     if cfg.get("image_keys"):                    # only these images of the set

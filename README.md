@@ -43,9 +43,12 @@ Python 3.9 or newer.
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip      # the pip that ships with Python 3.9 cannot install this project
 .venv/bin/pip install -e ".[dev,demo]"
-.venv/bin/python -m pytest                          # 49 tests, no network, no model call
+.venv/bin/python -m pytest                          # 50 tests, no network, no model call
 cp .env.example .env                                # then put the OpenAI key in .env
 ```
+
+Install in editable mode (`-e`) and run every command from the project root: prompts, configs and `data/` are found
+relative to it.
 
 `opencv-python-headless` is held below 5 on purpose: version 5 draws the numbers on the marked images differently, so
 its images differ from the ones the reference run was made with.
@@ -94,14 +97,22 @@ A run writes to `data/runs/<run_id>/`:
 
 | File | Content |
 |---|---|
-| `direct_questions.jsonl` | one row per question the model wrote, kept or not: kind, steps, question with and without tags, answer, options, confidence, `description` (kept / corrected) with its `correction`, `status` (kept / dropped / guessable), `reasons`, `flags` |
+| `direct_questions.jsonl` | one row per question the model wrote, kept or not: kind, steps, question with and without tags, answer, options, confidence, `description` (kept / corrected) with its `correction`, `status` (kept / dropped / duplicate / guessable), `reasons`, `flags` |
 | `data_problems.jsonl` | one row per data problem, when the prompt asks the model to report problems of the source data (mask, caption, unclear object); empty with the prompt in this repository |
-| `traces/<image>.json` | everything about one image: the request, the raw response, every program check |
+| `traces/<image>.json` | everything about one image: the request, the parsed response and the first 6,000 characters of the raw one (the whole response is in the model cache), every program check |
 | `calls.jsonl` | one row per model call with tokens and cost |
 | `run_manifest.json` | config, prompt hashes, counts by kind × steps × status, cost per step |
 | `questions.jsonl` | always empty in direct mode |
 
-[examples/](examples/) holds `direct_questions.jsonl` and `run_manifest.json` of the reference run (the one the demo shows).
+Two things to know about a run folder:
+
+- An image whose call fails, or whose yes/no guess call fails, writes no rows and is listed under `failed` in the
+  manifest. Run the same config again: what was already answered comes from the cache.
+- `traces/` is not cleared between runs, and the demo script reads every trace in the folder. Use a new `run_id`
+  whenever the set of images changes.
+
+[examples/](examples/) holds `direct_questions.jsonl` and `run_manifest.json` of the reference run, the one the demo
+shows (the manifest carries the run id it was recorded under).
 
 ### Config
 
@@ -113,10 +124,11 @@ images. The settings are commented in the file. The ones you are likely to touch
 | `run_id` | folder name under `data/runs/` |
 | `bench_set`, `scene_limit`, `image_keys` | which images |
 | `direct_system_prompt` | prompt file, written `name.vN` for `prompts/name_vN.md` |
+| `direct_option_words_after_tag` | keep it `true` with this prompt: an option may be one tag followed by words (`<the jug:7> on the left`). The default is off, and then such options are dropped |
 | `reviewer` | the vision model of the one call (model, effort, `max_tokens`) |
 | `guesser` | the text model that tries each yes/no question without the image |
 | `workers` | images in parallel |
-| `models.max_cost` | hard limit of live spending for this run, in USD |
+| `models.max_cost` | limit of live spending for this run, in USD: no new call starts once the recorded spending reaches it |
 
 To change the prompt: copy the prompt file to a new version number, edit the copy, copy the config, change
 `run_id`, `direct_system_prompt` and `prompt_cache_key`. Prompt files are never edited in place, so every run stays
@@ -129,10 +141,12 @@ calls and 0.02 for the 427 yes/no guesses. That is about 0.05 USD per image.
 
 Two limits protect against a runaway run:
 
-- `models.max_cost` in the config: the limit of one run.
+- `models.max_cost` in the config: the limit of one run. It is checked before each call against what finished calls
+  have cost, so calls already running still finish: a run can end above the limit by up to one call per worker.
 - `data/call_cap.json` (optional, shared by all runs): the gateway adds up everything the ledger
   (`data/model_ledger.jsonl`) records under the cap's key, plus the worst case of the calls in flight and of the call
-  it is about to make, and refuses the call if the total would pass the cap. With many workers the reserved worst
+  it is about to make, and refuses the call if the total would pass the cap. Calls in flight are counted per process,
+  so two runs started at the same time can together pass the cap. With many workers the reserved worst
   case is large; if a run stops with a cap error although money is left, lower `workers`.
 
 ```json
@@ -175,7 +189,7 @@ HfApi().upload_folder(folder_path="data/demo/capqa_direct_demo_v19", path_in_rep
 | `scripts/` | source download, image sampling, demo site |
 | `examples/` | output of the reference run |
 | `docs/` | design notes, the prompt in full, the text-span standard that the tags follow |
-| `tests/` | 49 tests; none needs the network or a key |
+| `tests/` | 50 tests; none needs the network or a key |
 
 ## Reproducibility
 

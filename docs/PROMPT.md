@@ -1,6 +1,6 @@
 # capqa direct engine — prompt v19
 
-One call per image (gpt-6.2-sol). The call receives the system prompt below, then one user message: the text below it, Image 1 and the marked images.
+One call per image (gpt-6.2-sol). Everything is sent as user content, in this order: the system prompt below as the first text block; Image 1 and then each marked image, each preceded by a one-line caption ("Image N: …", naming the numbers drawn on it); and last the user message below, filled in for the image. The per-image text travels as a second user message so that the part before it can be served from the provider's prompt cache.
 
 ## System prompt
 

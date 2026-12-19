@@ -183,6 +183,19 @@ def test_reference_layout_unchanged():
     assert marks.MARKS_VERSION == "capqa_marks.v3"
 
 
+def test_spread_layout_unchanged():
+    """The spread layout (the one the run config uses) renders exactly these arrays (pinned hashes): the marked
+    images are part of every request, so a change here changes the model-cache keys."""
+    img, masks, is_thing = _scene()
+    lay, col, badges = marks.spread_layout(masks, is_thing)
+    assert lay == [[11, 5, 14, 8, 2], [10, 4, 7, 12, 6], [15, 9, 3, 13, 1, 16]]
+    got = [hashlib.sha256(np.ascontiguousarray(marks.render_spread(img, masks, ids, col, badges[k])).tobytes()).hexdigest()
+           for k, ids in enumerate(lay)]
+    assert got == ["17476b3585e0a01848d7f6f474f8cf098885668623c5b5c7453e24bdf8f1cba6",
+                   "1c14b183d4a8f6cd563ac18b06ab2d0dc6b16c79e696e1f98b32f6f23cbe0358",
+                   "a718186074de291f59c1870bffc9396d7c0b7d0e16f36076f77bf2cb85b97baa"]
+
+
 def test_ensure_spread_own_version_and_cache(tmp_path):
     img, masks, is_thing = _scene()
     p = tmp_path / "img.png"

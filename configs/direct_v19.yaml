@@ -21,7 +21,7 @@ reviewer: {provider: openai, model: gpt-6.2-sol, effort: medium, max_tokens: 480
 guesser:  {provider: openai, model: gpt-6-luna,    effort: low,    max_tokens: 2000, response_format: json_object}
 models:
   allow_paid_api: true
-  max_cost: 4.0          # hard limit of live spending in this run (USD, from pricing)
+  max_cost: 4.0          # no new call starts once this run has spent this much (USD, from pricing); running calls finish
   pricing:
     gpt-6-luna:    {input_per_mtok: 0.10, cached_input_per_mtok: 0.01, cache_write_per_mtok: 0.125, output_per_mtok: 0.50, currency: USD}
     gpt-6.1-terra: {input_per_mtok: 1.00, cached_input_per_mtok: 0.05, cache_write_per_mtok: 1.25, output_per_mtok: 5.00, currency: USD}

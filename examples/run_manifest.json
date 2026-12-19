@@ -177,8 +177,6 @@
       "prompt_tokens": 201626,
       "completion_tokens": 229190
     },
-    "global_cap": null,
-    "global_spent": null,
     "call_cap": {
       "key": "capqa-gpt-2026-11-23",
       "file": "data/call_cap.json",
